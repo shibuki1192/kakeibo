@@ -253,24 +253,45 @@ function ym_(d) {
 // ===== 休日・祝日の判定 =====
 const holidayMemo_ = {};
 
-// Googleカレンダーの「日本の祝日」から祝日一覧を取得
-// カレンダーの読み込みは遅いので、結果を30日間保存して使い回す
+// 日本の祝日（「国民の祝日に関する法律」に沿って計算する。振替休日・国民の休日を含む）
+// 以前は Google カレンダーの「日本の祝日」を使っていたが、あのカレンダーにはクリスマスや大晦日など
+// 祝日ではない記念日も入っていて、休日として扱ってしまうので使わない。
 function getHolidays_(y) {
   if (holidayMemo_[y]) return holidayMemo_[y];
-  const saved = JSON.parse(props_()['hol' + y] || 'null');
-  let list;
-  if (saved && saved.list.length && Date.now() - saved.t < 30 * 864e5) {
-    list = saved.list;
-  } else {
-    list = [];
-    try {
-      const cal = CalendarApp.getCalendarById('ja.japanese#holiday@group.v.calendar.google.com');
-      if (cal) list = cal.getEvents(new Date(y, 0, 1), new Date(y + 1, 0, 1)).map(e => ymd_(e.getAllDayStartDate()));
-    } catch (e) { console.warn('祝日の取得に失敗: ' + e); }
-    if (list.length) setProps_({ ['hol' + y]: JSON.stringify({ t: Date.now(), list }) });
-    else if (saved) list = saved.list; // 取得に失敗したら古いデータを使う
-  }
-  return holidayMemo_[y] = new Set(list);
+  const set = new Set();
+  const add = (m, d) => set.add(ymd_(new Date(y, m - 1, d)));
+  const nthMonday = (m, n) => { const first = new Date(y, m - 1, 1).getDay(); return 1 + ((8 - first) % 7) + (n - 1) * 7; };
+  const k = y - 1980;
+  add(1, 1);                                                       // 元日
+  add(1, nthMonday(1, 2));                                         // 成人の日（1月第2月曜）
+  add(2, 11);                                                      // 建国記念の日
+  if (y >= 2020) add(2, 23);                                       // 天皇誕生日
+  add(3, Math.floor(20.8431 + 0.242194 * k - Math.floor(k / 4)));  // 春分の日
+  add(4, 29);                                                      // 昭和の日
+  add(5, 3); add(5, 4); add(5, 5);                                 // 憲法記念日・みどりの日・こどもの日
+  add(7, nthMonday(7, 3));                                         // 海の日（7月第3月曜）
+  add(8, 11);                                                      // 山の日
+  add(9, nthMonday(9, 3));                                         // 敬老の日（9月第3月曜）
+  add(9, Math.floor(23.2488 + 0.242194 * k - Math.floor(k / 4)));  // 秋分の日
+  add(10, nthMonday(10, 2));                                       // スポーツの日（10月第2月曜）
+  add(11, 3);                                                      // 文化の日
+  add(11, 23);                                                     // 勤労感謝の日
+  // 振替休日：祝日が日曜なら、その後の最初の祝日でない日
+  [...set].sort().forEach(ds => {
+    const d = new Date(ds + 'T00:00:00');
+    if (d.getDay() !== 0) return;
+    const x = new Date(d);
+    do { x.setDate(x.getDate() + 1); } while (set.has(ymd_(x)));
+    set.add(ymd_(x));
+  });
+  // 国民の休日：祝日にはさまれた平日
+  [...set].sort().forEach(ds => {
+    const d = new Date(ds + 'T00:00:00');
+    const mid = new Date(d); mid.setDate(mid.getDate() + 1);
+    const next = new Date(d); next.setDate(next.getDate() + 2);
+    if (!set.has(ymd_(mid)) && set.has(ymd_(next)) && mid.getDay() !== 0) set.add(ymd_(mid));
+  });
+  return holidayMemo_[y] = set;
 }
 
 // 土日・祝日・年末年始（12/31〜1/3、銀行休業日）なら true
@@ -291,7 +312,7 @@ function shiftDate_(d, mode) {
   return x;
 }
 
-// 祝日カレンダーの許可と動作確認用（エディタから1回実行してください）
+// 祝日の確認用（エディタから実行すると、今年の祝日が実行ログに出ます）
 function testHolidays() {
   const y = new Date().getFullYear();
   Logger.log(y + '年の祝日：' + [...getHolidays_(y)].join(', '));
