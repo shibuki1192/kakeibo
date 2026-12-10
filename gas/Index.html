@@ -228,6 +228,15 @@
   .cd-row .d { flex:none; width:40px; color:var(--sub); }
   .cd-row .n { flex:1; min-width:0; }
   .cd-row .a { flex:none; font-weight:600; }
+  .fx-head { display:flex; align-items:baseline; gap:8px; font-size:13px; font-weight:600; color:var(--sub); margin:14px 4px 6px; }
+  .fx-head:first-child { margin-top:0; }
+  .fx-head .n { font-weight:400; font-size:12px; }
+  .fx-st { display:inline-block; font-size:11px; font-weight:600; border-radius:8px; padding:1px 7px; margin-left:6px; vertical-align:1px; }
+  .fx-st.on { background:rgba(52,199,89,.18); color:#248a3d; }
+  .fx-st.ending { background:rgba(255,149,0,.18); color:#c76a00; }
+  .fx-st.ended { background:var(--line); color:var(--sub); }
+  @media (prefers-color-scheme: dark) { .fx-st.on { color:#4cd964; } .fx-st.ending { color:#ffb340; } }
+  .cell.fx-ended .txt, .cell.fx-ended .cnt { opacity:.55; }
   .legend { font-size:12px; color:var(--sub); margin-bottom:6px; }
   .addrow button { padding:0 16px; border:none; border-radius:10px; background:var(--accent); color:#fff; font-size:16px; }
 </style>
@@ -545,11 +554,31 @@
         + hint('店名にこの文字が含まれていたら、一覧では右側の名前で表示します。上にあるものが優先です。スプレッドシートには元の店名が残ります。');
     } else if (v.v === 'fixed') {
       title = '固定費・定期入金';
-      html = (S.fixed.length ? group(S.fixed.map((f, i) =>
-          `<div class="cell link" onclick="go({v:'fixedEdit',i:${i}})">${grip}<span class="txt">${f.kind === 'income' ? '<span class="src income">入金</span>' : ''}${esc(f.name)}<div class="meta" style="font-size:12px;color:var(--sub)">毎月${f.day}日${SHIFT_SHORT[f.shift] || ''}・${esc(f.category)}${f.mode === 'mail' ? '・📧メールで確定（' + esc(f.match) + '）' : ''}${f.until ? '・' + f.until.replace(/-/g, '/') + 'まで' + (f.until < todayStr() ? '（終了）' : '') : ''}</div></span><span class="cnt">${yen(f.amount)}</span><span class="chev">›</span></div>`), 'moveFixed')
-          : group(['<div class="cell" style="color:var(--sub)">まだありません</div>']))
-        + group(['<div class="cell link" style="color:var(--accent);justify-content:center" onclick="go({v:\'fixedEdit\',i:-1})">＋ 固定費・定期入金を追加</div>'])
-        + hint('毎月その日になると、自動で家計簿に記録されます（31日にすると短い月は月末になります）。土日・祝日・年末年始（12/31〜1/3）は休日として扱います。登録した日より前の分は記録されません。');
+      // 状態ごとに分ける：有効（終了日なし）／終了予定あり／終了
+      const today = todayStr();
+      const stateOf = f => !f.until ? 'active' : f.until >= today ? 'ending' : 'ended';
+      const GROUPS = [
+        ['active', '有効', ''],
+        ['ending', '終了予定あり', '終了日まで記録されます。'],
+        ['ended', '終了', '終了日を過ぎたので、もう記録されません。'],
+      ];
+      fixedGroups = GROUPS.map(([k]) => S.fixed.map((f, i) => ({ f, i })).filter(x => stateOf(x.f) === k).map(x => x.i));
+      const cell = i => {
+        const f = S.fixed[i], st = stateOf(f);
+        const tag = st === 'active' ? '<span class="fx-st on">有効</span>'
+          : st === 'ending' ? `<span class="fx-st ending">${f.until.replace(/-/g, '/')}まで</span>`
+          : `<span class="fx-st ended">${f.until.replace(/-/g, '/')}で終了</span>`;
+        return `<div class="cell link${st === 'ended' ? ' fx-ended' : ''}" onclick="go({v:'fixedEdit',i:${i}})">${grip}<span class="txt">${f.kind === 'income' ? '<span class="src income">入金</span>' : ''}${esc(f.name)}${tag}`
+          + `<div class="meta" style="font-size:12px;color:var(--sub)">毎月${f.day}日${SHIFT_SHORT[f.shift] || ''}・${esc(f.category)}${f.mode === 'mail' ? '・📧メールで確定（' + esc(f.match) + '）' : ''}</div></span>`
+          + `<span class="cnt">${yen(f.amount)}</span><span class="chev">›</span></div>`;
+      };
+      html = S.fixed.length
+        ? GROUPS.map(([k, label, note], g) => fixedGroups[g].length
+            ? `<div class="fx-head">${label}<span class="n">${fixedGroups[g].length}件</span></div>` + group(fixedGroups[g].map(cell), 'moveFixedG' + g) + (note ? hint(note) : '')
+            : '').join('')
+        : group(['<div class="cell" style="color:var(--sub)">まだありません</div>']);
+      html += group(['<div class="cell link" style="color:var(--accent);justify-content:center" onclick="go({v:\'fixedEdit\',i:-1})">＋ 固定費・定期入金を追加</div>'])
+        + hint('毎月その日になると、自動で家計簿に記録されます（31日にすると短い月は月末になります）。土日・祝日・年末年始（12/31〜1/3）は休日として扱います。登録した日より前の分は記録されません。終了日は編集画面で設定できます。');
     } else if (v.v === 'fixedEdit') {
       const f = v.i >= 0 ? S.fixed[v.i] : { name:'', amount:'', day:27, category:S.categories[0] || '未分類', until:'', shift:'next', mode:'auto', match:'', kind:'expense' };
       const fInc = f.kind === 'income';
@@ -797,6 +826,17 @@
   function moveAlias(from, to) { moveIn(S.storeAlias, from, to); }
   function moveRule(from, to)  { moveIn(S.autoCategory[stack[stack.length - 1].c], from, to); }
   function moveFixed(from, to) { moveIn(S.fixed, from, to); }
+  // 状態ごとのまとまりの中で並び替える（ほかのまとまりの位置は変えない）
+  let fixedGroups = [[], [], []];
+  function moveFixedIn(g, from, to) {
+    const slots = fixedGroups[g], items = slots.map(i => S.fixed[i]);
+    const [x] = items.splice(from, 1); items.splice(to, 0, x);
+    slots.forEach((slot, k) => { S.fixed[slot] = items[k]; });
+    persist(); renderSet();
+  }
+  function moveFixedG0(f, t) { moveFixedIn(0, f, t); }
+  function moveFixedG1(f, t) { moveFixedIn(1, f, t); }
+  function moveFixedG2(f, t) { moveFixedIn(2, f, t); }
 
   let drag = null;
   document.addEventListener('pointerdown', e => {
