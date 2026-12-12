@@ -980,11 +980,11 @@ function updateEntry(key, entryId, category, memo, excluded, storeName, date, am
     if (kind === 'transfer') excluded = false;
   }
   if (method && getSettings_().payMethods.some(pm => pm.id === method)) r[8] = method;
-  // 日付・金額の変更は手入力の明細だけ
+  // 金額の変更は手入力の明細（と入金）だけ
   const manual = sourceOf_(r[5]) === 'manual';
   const isIncome = r[9] === INCOME;
   const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
-  if (dm && manual) r[0] = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]));
+  if (dm) r[0] = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])); // 日付はどの明細でも変更できる
   const amt = Math.round(Number(amount));
   if ((manual || isIncome) && amt > 0) r[1] = amt; // 入金は給料など金額が変わるので変更可
   r[7] = String(storeName || '').trim(); // 空なら元の店名（置き換え）で表示

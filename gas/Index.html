@@ -237,6 +237,10 @@
   .fx-st.ended { background:var(--line); color:var(--sub); }
   @media (prefers-color-scheme: dark) { .fx-st.on { color:#4cd964; } .fx-st.ending { color:#ffb340; } }
   .cell.fx-ended .txt, .cell.fx-ended .cnt { opacity:.55; }
+  .addtoast { min-height:18px; font-size:13px; color:#248a3d; margin:-2px 0 8px; }
+  @media (prefers-color-scheme: dark) { .addtoast { color:#4cd964; } }
+  .addtoast.flash { animation:addflash .6s; }
+  @keyframes addflash { from { opacity:.2; } to { opacity:1; } }
   .legend { font-size:12px; color:var(--sub); margin-bottom:6px; }
   .addrow button { padding:0 16px; border:none; border-radius:10px; background:var(--accent); color:#fff; font-size:16px; }
 </style>
@@ -318,13 +322,16 @@
     <div id="methodBox"><label class="label" id="fMethodLabel">支払方法</label><select id="fMethod"></select></div>
     <label class="label">メモ</label><input type="text" id="fMemo">
     <label class="chk" id="exclBox"><input type="checkbox" id="fExcl"><span id="fExclLabel">支出として集計しない</span></label>
+    <div id="dupBox"><button class="linkbtn" onclick="duplicateEntry()">⧉ この明細を複製して追加</button></div>
     <div id="splitBtns">
       <button class="linkbtn" onclick="openSplit()">✂ 分割する</button>
       <button class="linkbtn" id="btnUnsplit" onclick="unsplit()">分割を元に戻す</button>
     </div>
+    <div class="addtoast" id="addToast"></div>
     <div class="row">
       <button class="danger" id="btnDel" onclick="del()">削除</button>
       <button class="secondary" onclick="dlg.close()">閉じる</button>
+      <button class="secondary" id="btnMore" onclick="save(true)">保存して続ける</button>
       <button class="primary" onclick="save()">保存</button>
     </div>
   </dialog>
@@ -1549,6 +1556,10 @@
     document.getElementById('editFields').style.display = 'none';
     document.getElementById('splitBtns').style.display = 'none';
     document.getElementById('btnDel').style.display = 'none';
+    document.getElementById('btnMore').style.display = '';
+    document.getElementById('dupBox').style.display = 'none';
+    document.getElementById('addToast').textContent = '';
+    addCount = 0;
     const t = new Date();
     document.getElementById('fDate').value = typeof date === 'string' ? date
       : t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
@@ -1581,7 +1592,10 @@
     document.getElementById('btnUnsplit').style.display = editing.split ? '' : 'none';
     setKind(editing.kind);
     document.getElementById('fName').value = editing.store;
-    document.getElementById('editDate').style.display = editing.source === 'manual' ? '' : 'none';
+    document.getElementById('editDate').style.display = ''; // 日付はどの明細でも変更できる
+    document.getElementById('btnMore').style.display = 'none';
+    document.getElementById('dupBox').style.display = '';
+    document.getElementById('addToast').textContent = '';
     document.getElementById('fEditDate').value = editing.date;
     document.getElementById('editAmount').style.display = editing.source === 'manual' || isInc ? '' : 'none';
     document.getElementById('fEditAmount').value = fmtNum(editing.amount);
@@ -1593,7 +1607,8 @@
     dlg.showModal(); noAutoFocus(dlg);
   }
 
-  function save() {
+  let addCount = 0;
+  function save(keepOpen) {
     const cat = document.getElementById('fCat').value;
     const memo = document.getElementById('fMemo').value;
     const excluded = document.getElementById('fExcl').checked;
@@ -1603,7 +1618,7 @@
     }
     if (editing) {
       const args = [editing.id, cat, memo, excluded, customName(),
-        editing.source === 'manual' ? document.getElementById('fEditDate').value : '',
+        document.getElementById('fEditDate').value,
         amtEditable ? parseMoney(document.getElementById('fEditAmount').value) : 0,
         addKind === 'income' ? editing.method : document.getElementById('fMethod').value,
         addKind];
@@ -1622,9 +1637,42 @@
         : { date: document.getElementById('fDate').value, amount,
             store: document.getElementById('fStore').value, category: cat, memo, excluded,
             method: document.getElementById('fMethod').value, kind: addKind };
+      if (keepOpen) {
+        // 入力内容はそのまま残して、続けて追加できるようにする
+        act('addEntry', [entry]);
+        addCount++;
+        const el = document.getElementById('addToast');
+        el.textContent = `✓ 保存しました（${addCount}件目）：${entry.store || ''} ${yen(amount)}`;
+        el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+        return;
+      }
       dlg.close();
       act('addEntry', [entry]);
     }
+  }
+
+  // 編集中の明細と同じ内容で、追加画面を開く（日付や金額を変えて保存できる）
+  function duplicateEntry() {
+    const src = {
+      kind: addKind,
+      date: document.getElementById('fEditDate').value || editing.date,
+      store: document.getElementById('fName').value.trim() || editing.store,
+      amount: document.getElementById('editAmount').style.display !== 'none' ? parseMoney(document.getElementById('fEditAmount').value) : editing.amount,
+      category: document.getElementById('fCat').value,
+      method: document.getElementById('fMethod').value,
+      memo: document.getElementById('fMemo').value,
+      excluded: document.getElementById('fExcl').checked,
+    };
+    dlg.close();
+    openAdd(src.date);
+    setKind(src.kind);
+    document.getElementById('fStore').value = src.store;
+    document.getElementById('fAmount').value = fmtNum(src.amount);
+    if ([...document.getElementById('fCat').options].some(o => o.value === src.category)) document.getElementById('fCat').value = src.category;
+    if ([...document.getElementById('fMethod').options].some(o => o.value === src.method)) document.getElementById('fMethod').value = src.method;
+    document.getElementById('fMemo').value = src.memo;
+    document.getElementById('fExcl').checked = src.excluded;
+    document.getElementById('dlgTitle').textContent = '複製して追加';
   }
 
   // ===== 分割 =====
