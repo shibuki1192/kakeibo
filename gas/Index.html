@@ -17,9 +17,10 @@
   .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:12px; }
   .total { font-size:32px; font-weight:700; }
   .label { color:var(--sub); font-size:13px; }
-  .bar { display:flex; justify-content:space-between; font-size:14px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .bar { display:block; justify-content:space-between; font-size:14px; padding:8px 0; border-bottom:1px solid var(--line); }
   .bar:last-child { border:none; }
-  .item { display:flex; justify-content:space-between; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 0 12px 10px; margin-left:-14px;
+    border-bottom:1px solid var(--line); border-left:4px solid transparent; }
   .item:last-child { border-bottom:none; }
   .item .store { font-size:15px; }
   .item .meta { font-size:12px; color:var(--sub); margin-top:2px; }
@@ -54,13 +55,10 @@
   dialog .addrow input { flex:1; margin:0; }
   .src { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:8px; margin-right:6px; vertical-align:1px; }
   .src.mail   { background:rgba(10,132,255,.15); color:#0a84ff; }
-  .src.fixed  { background:rgba(255,149,0,.18);  color:#c76a00; }
   .src.manual { background:rgba(52,199,89,.18);  color:#248a3d; }
   @media (prefers-color-scheme: dark) {
-    .src.fixed  { color:#ffb340; }
     .src.manual { color:#4cd964; }
   }
-  .item { border-left:4px solid transparent; padding-left:10px; margin-left:-14px; }
   .item.mail   { border-left-color:#0a84ff; }
   .item.fixed  { border-left-color:#ff9500; }
   .item.manual { border-left-color:#34c759; }
@@ -88,8 +86,7 @@
   .sp-rest { width:34%; flex:none; font-size:16px; font-weight:600; padding:8px 4px; }
   .linkbtn { width:100%; background:none; border:1px solid var(--line); color:var(--accent); border-radius:10px; padding:10px; font-size:15px; margin-bottom:10px; }
   .day { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; font-weight:600; color:var(--sub);
-    padding:14px 0 6px; border-bottom:1px solid var(--line); }
-  .day { background:#f2f2f7; margin:0 -16px; padding:8px 16px; border-bottom:none; }
+    background:#f2f2f7; margin:0 -16px; padding:8px 16px; }
   @media (prefers-color-scheme: dark) { .day { background:#2c2c2e; } }
   .day .dt.sat { color:#0a84ff; }
   .day .dt.sun { color:#ff3b30; }
@@ -97,7 +94,6 @@
     font-size:15px; line-height:20px; padding:0; margin-left:8px; vertical-align:1px; }
   .day .dsum { color:var(--text); font-size:14px; }
   .day .dsub { font-weight:400; font-size:12px; color:var(--sub); margin-left:6px; }
-  .item { gap:10px; }
   .item > div:not(.amt) { flex:1; min-width:0; }
   .ck { flex:none; width:24px; height:24px; border-radius:50%; border:2px solid var(--sub); color:transparent;
     display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700; }
@@ -124,7 +120,6 @@
   .finfo b { color:var(--text); }
   .finfo button { background:none; border:none; color:var(--accent); font-size:13px; margin-left:6px; padding:0; }
   .bar.link { cursor:pointer; }
-  .bar { display:block; padding:8px 0; }
   .bar .brow { display:flex; justify-content:space-between; gap:8px; }
   .bar .bud { color:var(--sub); font-size:12px; }
   .bar.on .bname { color:var(--accent); font-weight:600; }
@@ -136,9 +131,6 @@
   .meter i.pend { background:repeating-linear-gradient(45deg, var(--sub) 0 3px, transparent 3px 6px); opacity:.6; }
   .brest { font-size:11px; color:var(--sub); margin-top:3px; text-align:right; }
   .brest.over { color:#ff3b30; font-weight:600; }
-  .budline { font-size:13px; margin-top:4px; color:var(--sub); }
-  .budline b { color:var(--text); }
-  .budline.over b { color:#ff3b30; }
   .budrow { display:flex; align-items:center; gap:8px; padding:6px 14px; border-bottom:1px solid var(--line); }
   .budrow:last-child { border:none; }
   .budrow .txt { flex:1; font-size:16px; }
@@ -153,13 +145,6 @@
   .search input[type=search] { flex:1; min-width:0; font-size:16px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--text); -webkit-appearance:none; }
   .qall { display:flex; align-items:center; gap:5px; font-size:14px; color:var(--sub); white-space:nowrap; }
   .qall input { width:18px; height:18px; margin:0; }
-  .tconf { font-size:14px; font-weight:500; color:var(--sub); margin-left:6px; }
-  .of-head { display:flex; justify-content:space-between; align-items:baseline; }
-  .of-head b { font-size:20px; }
-  .of-row { display:flex; justify-content:space-between; gap:8px; font-size:14px; padding:6px 0; border-top:1px solid var(--line); }
-  .of-row .sub { font-size:11px; color:var(--sub); }
-  .of-note { font-size:11px; color:var(--sub); margin-top:6px; }
-  .tag-open { font-size:10px; border:1px dashed var(--sub); color:var(--sub); border-radius:6px; padding:0 5px; margin-left:4px; }
   .budhead { display:flex; align-items:baseline; gap:8px; padding-bottom:8px; border-bottom:1px solid var(--line); }
   .budhead b { font-size:20px; }
   .budhead .bt { margin-left:auto; font-size:12px; color:var(--sub); }
@@ -393,7 +378,7 @@
   let startAdd = '<?= add ?>'; // ウィジェットの＋／−ボタンから開いたときは追加画面を開く
   const INITIAL = <?!= initial ?>; // サーバーで先に用意した最初の表示データ
   const setDlg = document.getElementById('setDlg');
-  let S = null, stack = [], ruleCats = [], saving = Promise.resolve();
+  let S = null, stack = [], saving = Promise.resolve();
   const SHIFT = { next:'次の平日にずらす', prev:'前の平日にずらす', none:'ずらさない' };
   const SHIFT_SHORT = { next:'（休日は翌営業日）', prev:'（休日は前営業日）' };
   const SEC = {
@@ -492,11 +477,6 @@
       const sec = SEC[v.k];
       title = sec.title;
       html = itemList(S[v.k], 'removeItem', 'moveItem') + addRow(sec.ph, 'addItem()') + hint(sec.hint);
-    } else if (v.v === 'rules') {
-      title = '自動分類ルール';
-      ruleCats = [...new Set(S.categories.concat(Object.keys(S.autoCategory)))];
-      html = group(ruleCats.map((c, i) => navCell(c, (S.autoCategory[c] || []).length, `go({v:'rule',c:ruleCats[${i}]})`)))
-        + hint('店名にキーワードが含まれていると、そのカテゴリに自動で振り分けます。');
     } else if (v.v === 'srules') {
       title = '店名ルール';
       const q = normQ(srFilter);
@@ -553,12 +533,6 @@
              ${targets.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('')}</select>
              <button onclick="addTRule()">追加</button></div>`
         + hint('店名にこの文字が含まれるメールは、支出ではなく「振替」（例：au携帯合算 → au Pay）として取り込みます。振替元は、メールの差出人から判定した支払方法です。これから取り込む分に反映されます。');
-    } else if (v.v === 'alias') {
-      title = '店名の置き換え';
-      html = itemList(S.storeAlias.map(a => a.from + '　→　' + a.to), 'removeAlias', 'moveAlias')
-        + `<div class="addrow"><input id="aliasFrom" type="text" placeholder="元の店名（一部でOK）"></div>
-           <div class="addrow"><input id="aliasTo" type="text" placeholder="表示する名前" onkeydown="if(event.key==='Enter'){addAlias()}"><button onclick="addAlias()">追加</button></div>`
-        + hint('店名にこの文字が含まれていたら、一覧では右側の名前で表示します。上にあるものが優先です。スプレッドシートには元の店名が残ります。');
     } else if (v.v === 'fixed') {
       title = '固定費・定期入金';
       // 状態ごとに分ける：有効（終了日なし）／終了予定あり／終了
@@ -679,13 +653,9 @@
       const cats = [...new Set(S.categories.concat(Object.keys(S.budgets)))].filter(c => !(S.offBudget || []).includes(c));
       const total = Object.values(S.budgets).reduce((a, x) => a + x, 0);
       html = `<div class="group">${cats.map(c => `<div class="budrow"><span class="txt">${esc(c)}${S.categories.includes(c) ? '' : '<div class="hint" style="margin:0;color:#ff9500">カテゴリに未登録</div>'}</span>`
-          + `<input type="text" inputmode="numeric" class="money" placeholder="なし" value="${esc(fmtNum(S.budgets[c] || ''))}" onchange="setBudget(${JSON.stringify(c).replace(/"/g, '&quot;')}, this.value)"></div>`).join('')}</div>`
+          + `<input type="text" inputmode="numeric" class="money" placeholder="なし" value="${esc(fmtNum(S.budgets[c] || ''))}" onchange="setBudget(${jsq(c)}, this.value)"></div>`).join('')}</div>`
         + `<div class="hint" style="font-size:14px;color:var(--text)">合計 <b id="budTotal">${yen(total)}</b> ／ 月</div>`
         + hint('毎月同じ予算が使われます。空欄にするとそのカテゴリの予算はなしになります。「カテゴリに未登録」と出ているものは、カテゴリ名を同じにすると集計されます。予算外のカテゴリ（' + esc((S.offBudget || []).join('・') || 'なし') + '）はここに出ません。');
-    } else if (v.v === 'rule') {
-      title = v.c;
-      html = itemList(S.autoCategory[v.c] || [], 'removeRule', 'moveRule') + addRow('例：セブン', 'addRule()')
-        + hint('店名にこの文字が含まれていたら「' + esc(v.c) + '」になります。');
     }
     document.getElementById('setTitle').textContent = title;
     document.getElementById('setBody').innerHTML = html;
@@ -710,18 +680,6 @@
     const k = stack[stack.length - 1].k;
     if (!confirm('「' + S[k][i] + '」を削除しますか？')) return;
     S[k].splice(i, 1); persist(); renderSet();
-  }
-  function addRule() {
-    const c = stack[stack.length - 1].c, val = newValue();
-    if (!val) return;
-    const list = S.autoCategory[c] = S.autoCategory[c] || [];
-    if (!list.includes(val)) { list.push(val); persist(); }
-    renderSet(); document.getElementById('newItem').focus();
-  }
-  function removeRule(i) {
-    const c = stack[stack.length - 1].c, list = S.autoCategory[c];
-    if (!confirm('「' + list[i] + '」を削除しますか？')) return;
-    list.splice(i, 1); persist(); renderSet();
   }
 
   // ===== 店名ルール =====
@@ -769,20 +727,8 @@
   }
   function moveTRule(from, to) { moveIn(S.transferRules, from, to); }
 
-  function addAlias() {
-    const from = document.getElementById('aliasFrom').value.trim();
-    const to = document.getElementById('aliasTo').value.trim();
-    if (!from || !to) { alert('元の店名と表示する名前の両方を入力してください'); return; }
-    const hit = S.storeAlias.find(a => a.from === from);
-    if (hit) hit.to = to; else S.storeAlias.push({ from, to });
-    persist(); renderSet(); document.getElementById('aliasFrom').focus();
-  }
-  function removeAlias(i) {
-    const a = S.storeAlias[i];
-    if (!confirm('「' + a.from + ' → ' + a.to + '」を削除しますか？')) return;
-    S.storeAlias.splice(i, 1); persist(); renderSet();
-  }
-
+  // 'yyyy-mm-dd' → 'm/d'
+  const md = t => Number(t.slice(5, 7)) + '/' + Number(t.slice(8, 10));
   function todayStr() {
     const t = new Date();
     return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
@@ -796,8 +742,7 @@
     if (document.getElementById('fxMode').value === 'mail' && !document.getElementById('fxMatch').value.trim()) {
       alert('「メールの店名に含まれる文字」を入力してください'); return;
     }
-    const t = new Date();
-    const today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    const today = todayStr();
     const data = {
       name, amount,
       day: Number(document.getElementById('fxDay').value),
@@ -830,9 +775,6 @@
   // ===== 並び替え =====
   function moveIn(arr, from, to) { const [x] = arr.splice(from, 1); arr.splice(to, 0, x); persist(); renderSet(); }
   function moveItem(from, to)  { moveIn(S[stack[stack.length - 1].k], from, to); }
-  function moveAlias(from, to) { moveIn(S.storeAlias, from, to); }
-  function moveRule(from, to)  { moveIn(S.autoCategory[stack[stack.length - 1].c], from, to); }
-  function moveFixed(from, to) { moveIn(S.fixed, from, to); }
   // 状態ごとのまとまりの中で並び替える（ほかのまとまりの位置は変えない）
   let fixedGroups = [[], [], []];
   function moveFixedIn(g, from, to) {
@@ -939,7 +881,6 @@
     saving.then(() => fetchSettings(s => { S = s; stack = [{ v:'menu' }]; renderSet(); }));
   }
 
-  const SRC = { mail:'メール', fixed:'固定費', manual:'手入力' };
   let cur = new Date(); cur.setDate(1);
   let curReady = false; // 最初は「今日を含む月度」をサーバーに決めてもらう
   let data = { items: [], categories: [] };
@@ -977,9 +918,8 @@
   }
   function showHeader(d) {
     const [yy, mm] = d.ym.split('-').map(Number);
-    const fmt = t => Number(t.slice(5, 7)) + '/' + Number(t.slice(8, 10));
     document.getElementById('month').innerHTML = (d.custom
-      ? `${yy}年${mm}月度<div class="prange">${fmt(d.period.start)}〜${fmt(d.period.end)}</div>`
+      ? `${yy}年${mm}月度<div class="prange">${md(d.period.start)}〜${md(d.period.end)}</div>`
       : `${yy}年${mm}月`) + todayHtml() + '<div class="prange" id="loadingTxt" style="display:none">更新中…</div>';
   }
   // 今日の日付（どの月を見ていても今日のまま。タップで今日を含む月に戻る）
@@ -1080,7 +1020,7 @@
             meter = `<div class="meter"><i class="${cls}" style="width:${pct}%"></i><i class="pend" style="width:${ppct}%"></i></div>`
               + `<div class="brest${used > b ? ' over' : ''}">${used > b ? yen(used - b) + ' オーバー' : '残り ' + yen(b - used)}${pv ? '（うち確定前 ' + yen(pv) + '）' : ''}</div>`;
           }
-          return `<div class="bar link${c === UNCAT ? ' uncat' : ''}${c === filterCat ? ' on' : ''}" onclick="setFilter(${JSON.stringify(c).replace(/"/g, '&quot;')})">`
+          return `<div class="bar link${c === UNCAT ? ' uncat' : ''}${c === filterCat ? ' on' : ''}" onclick="setFilter(${jsq(c)})">`
             + `<div class="brow"><span class="bname">${c === UNCAT ? '⚠ ' : ''}${esc(c)}${off ? '<span class="offtag">予算外</span>' : ''}</span><span>${yen(used)}${b ? `<span class="bud"> / ${yen(b)}</span>` : ''}</span></div>${meter}</div>`;
         }).join('')
       : '<div class="empty">データなし</div>');
@@ -1095,14 +1035,13 @@
     const baseC = base.filter(i => !filterCat || i.category === filterCat);
     const present = [...new Set(base.filter(i => i.kind !== 'transfer' && i.kind !== 'cardpay').map(i => i.category))]
       .sort((a, b) => (a === UNCAT ? -1 : b === UNCAT ? 1 : data.categories.indexOf(a) - data.categories.indexOf(b)));
-    const jsArg = v => JSON.stringify(v).replace(/"/g, '&quot;');
-    const chip = (c, label, n) => `<button class="chip${c === filterCat ? ' on' : ''}${c === UNCAT ? ' uncat' : ''}" onclick="setFilter(${jsArg(c)})">${label}<span class="n">${n}</span></button>`;
+    const chip = (c, label, n) => `<button class="chip${c === filterCat ? ' on' : ''}${c === UNCAT ? ' uncat' : ''}" onclick="setFilter(${jsq(c)})">${label}<span class="n">${n}</span></button>`;
     const chips = base.length
       ? '<div class="chips">' + chip('', 'すべて', baseM.length)
         + present.map(c => chip(c, (c === UNCAT ? '⚠ ' : '') + esc(c), baseM.filter(i => i.category === c).length)).join('') + '</div>'
       : '';
     // 支払方法の絞り込み（その月に使われているものだけ）
-    const mchip = (m, label, n) => `<button class="chip pm${m === filterMethod ? ' on' : ''}" onclick="setMethodFilter(${jsArg(m)})">${label}<span class="n">${n}</span></button>`;
+    const mchip = (m, label, n) => `<button class="chip pm${m === filterMethod ? ' on' : ''}" onclick="setMethodFilter(${jsq(m)})">${label}<span class="n">${n}</span></button>`;
     const usedMethods = (data.payMethods || []).filter(m => base.some(i => matchMethod(i, m.id)));
     const mchips = usedMethods.length > 1 || filterMethod
       ? '<div class="chips"><span class="chiplabel">支払方法</span>' + mchip('', 'すべて', baseC.length)
@@ -1174,17 +1113,11 @@
     if (source === 'manual') return ms.some(m => m.id === 'cash') ? 'cash' : pick('cash');
     return pick('instant');
   }
-  function fillMethods(id, sel) {
-    const ms = data.payMethods || [];
-    document.getElementById(id).innerHTML = ms.map(m => `<option value="${esc(m.id)}"${m.id === sel ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
-  }
   const methodName = id => ((data.payMethods || []).find(m => m.id === id) || {}).name || '';
-  // メールで取り込んだ明細のラベル＝支払方法のラベル（例：Y-Deb）
   // 明細のタグ行：「自動／手動」「支払方法／入金」「カテゴリ」「メモ」「分割」の順
   function metaHtml(i) {
     const out = [];
     if (i.kind === 'cardpay') {
-      const md = t => Number(t.slice(5, 7)) + '/' + Number(t.slice(8, 10));
       out.push('<span class="src auto">自動</span><span class="src cardpay">引落</span>');
       // 振替と同じ形：引き落とされる口座 → カード
       out.push(`<span class="mtxt">${esc(methodShort(defaultMethodId('fixed')))} → ${esc(methodShort(i.method))}</span>`);
@@ -1212,17 +1145,6 @@
     return m ? (m.short || m.name) : '';
   }
 
-  function srcLabel(i) {
-    if (i.source !== 'mail') return SRC[i.source];
-    const m = (data.payMethods || []).find(x => x.id === i.method);
-    return esc((m && (m.short || m.name)) || 'メール');
-  }
-  function mailLegend() {
-    const used = [...new Set(baseItems().filter(i => i.source === 'mail').map(i => srcLabel(i)))];
-    return (used.length ? used : ['メール']).map(t => `<span class="src mail">${t}</span>`).join('');
-  }
-  const methodTypeOf = id => ((data.payMethods || []).find(m => m.id === id) || {}).type || 'instant';
-
   function renderOutflow() {
     const o = data.outflow, el = document.getElementById('outflow');
     if (!o) { el.style.display = 'none'; return; }
@@ -1237,7 +1159,6 @@
     const dt = document.getElementById('outflowDetail');
     if (!outflowOpen) { dt.style.display = 'none'; return; }
     dt.style.display = '';
-    const md = t => Number(t.slice(5, 7)) + '/' + Number(t.slice(8, 10));
     const today = todayStr();
     const instantNames = (data.payMethods || []).filter(m => m.type === 'instant').map(m => m.name).join('・') || '口座';
     const cashNames = (data.payMethods || []).filter(m => m.type === 'cash').map(m => m.name).join('・') || '現金';
@@ -1271,7 +1192,6 @@
   const cdDlg = document.getElementById('cdDlg');
   function openCardEntries(method, from, to, name, payDate) {
     if (stale) return;
-    const md = t => Number(t.slice(5, 7)) + '/' + Number(t.slice(8, 10));
     document.getElementById('cdTitle').textContent = `${name} ${md(payDate)}払い`;
     document.getElementById('cdInfo').textContent = `${md(from)}〜${md(to)}の利用分`;
     document.getElementById('cdList').innerHTML = '<div class="empty">読み込み中…</div>';
@@ -1298,21 +1218,17 @@
       + `<div class="label" style="margin-top:4px">予定額：${yen(incFut)} を含む</div>`;
     const o = data.outflow || { total: 0, pending: 0 };
     const outAll = o.total + (o.pending || 0);
-    const bal = conf + pend - outAll;                                              // 予定を含む見込み
-    const balConf = (conf + pend - incFut) - (o.done != null ? o.done : o.total);  // 今日までの分だけ
+    const bal = conf + pend - outAll; // 予定を含む見込み
     bc.innerHTML = `<div class="label">今月の収支（入金 − 出金）</div>`
-      + `<div class="total ${bal >= 0 ? 'pos' : 'neg'}">${signed(bal)}</div>`
-      ;
+      + `<div class="total ${bal >= 0 ? 'pos' : 'neg'}">${signed(bal)}</div>`;
     // 入金 − 支出（使った金額で見た収支。支払日は関係なく、予算外も含み、集計外は除く）
     const exp = data.items.filter(i => i.kind === 'expense' && !i.excluded);
     const spAll = exp.reduce((a, i) => a + i.amount, 0);
-    const spConf = exp.filter(i => !isFuture(i)).reduce((a, i) => a + i.amount, 0);
     const sc = document.getElementById('balanceSpendCard');
     sc.style.display = '';
-    const bs = conf + pend - spAll, bsConf = (conf + pend - incFut) - spConf;
+    const bs = conf + pend - spAll;
     sc.innerHTML = `<div class="label">今月の収支（入金 − 支出）</div>`
-      + `<div class="total ${bs >= 0 ? 'pos' : 'neg'}">${signed(bs)}</div>`
-      ;
+      + `<div class="total ${bs >= 0 ? 'pos' : 'neg'}">${signed(bs)}</div>`;
     renderBank();
   }
 
@@ -1384,7 +1300,7 @@
   function openConfirm(it) {
     cfItem = it;
     document.getElementById('cfTitle').textContent = (it.kind === 'income' ? '入金を確定：' : '固定費を確定：') + it.store;
-    document.getElementById('cfInfo').textContent = Number(it.date.slice(5, 7)) + '/' + Number(it.date.slice(8, 10)) + '・' + it.category + '・予定 ' + yen(it.amount);
+    document.getElementById('cfInfo').textContent = md(it.date) + '・' + it.category + '・予定 ' + yen(it.amount);
     document.getElementById('cfAmount').value = fmtNum(it.amount);
     cfDlg.showModal(); noAutoFocus(cfDlg);
   }
@@ -1560,9 +1476,7 @@
     document.getElementById('dupBox').style.display = 'none';
     document.getElementById('addToast').textContent = '';
     addCount = 0;
-    const t = new Date();
-    document.getElementById('fDate').value = typeof date === 'string' ? date
-      : t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    document.getElementById('fDate').value = typeof date === 'string' ? date : todayStr();
     document.getElementById('fAmount').value = '';
     document.getElementById('fStore').value = '';
     setKind((data.incomeCategories || []).includes(filterCat) ? 'income' : 'expense'); // 絞り込み中ならそのカテゴリ

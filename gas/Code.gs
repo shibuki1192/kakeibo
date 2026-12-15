@@ -67,8 +67,7 @@ const TRANSFER = '振替'; // 「振替」なら口座から現金・チャー�
 
 // ===== 設定の読み書き（画面から編集） =====
 let fixedById_ = null;
-// 1回の処理の中では設定を1度だけ読み込む（明細ごとに読み込むと非常に遅くなるため）
-// スクリプトに保存してある値は、1回の処理につき1度だけまとめて読む
+// スクリプトに保存してある値は、1回の処理につき1度だけまとめて読む（明細ごとに読み込むと非常に遅くなるため）
 let propsMemo_ = null;
 function props_() {
   return propsMemo_ || (propsMemo_ = PropertiesService.getScriptProperties().getProperties());
@@ -119,15 +118,10 @@ function readSettings_() {
 function saveSettings(key, s) {
   check_(key);
   const clean = arr => (arr || []).map(x => String(x).trim()).filter(Boolean);
-  const auto = {};
-  Object.entries(s.autoCategory || {}).forEach(([k, v]) => {
-    const key = String(k).trim();
-    if (key) auto[key] = clean(v);
-  });
   const storeRules = s.storeRules
     ? s.storeRules.map(r => ({ match: String(r.match || '').trim(), name: String(r.name || '').trim(), category: String(r.category || '').trim() }))
         .filter(r => r.match && (r.name || r.category))
-    : mergeStoreRules_(s.storeAlias || [], auto);
+    : mergeStoreRules_(s.storeAlias || [], legacyAutoCategory_(s.autoCategory, clean)); // 以前の形で送られてきたとき
   setProps_({ fixedApplied: '', settings: JSON.stringify({
     senders: clean(s.senders),
     storeRules,
@@ -185,6 +179,16 @@ function saveSettings(key, s) {
   settingsMemo_ = null; fixedById_ = null;
 }
 
+// 以前の「自動分類ルール」（カテゴリ: [店名の文字…]）を整える
+function legacyAutoCategory_(autoCategory, clean) {
+  const auto = {};
+  Object.entries(autoCategory || {}).forEach(([k, v]) => {
+    const key = String(k).trim();
+    if (key) auto[key] = clean(v);
+  });
+  return auto;
+}
+
 // 画面から設定を読み込む
 function loadSettings(key) {
   check_(key);
@@ -230,6 +234,10 @@ function setup() {
   let sh = ss.getSheetByName(CONFIG.SHEET_NAME);
   if (!sh) sh = ss.insertSheet(CONFIG.SHEET_NAME);
   if (sh.getLastRow() === 0) sh.appendRow(HEADERS);
+  else { // 古いシートには、足りない列の見出しを追加
+    const head = sh.getRange(1, 1, 1, HEADERS.length).getValues()[0];
+    HEADERS.forEach((h, i) => { if (i >= 6 && head[i] === '') sh.getRange(1, i + 1).setValue(h); });
+  }
   sh.setFrozenRows(1);
 
   if (!GmailApp.getUserLabelByName(CONFIG.DONE_LABEL)) GmailApp.createLabel(CONFIG.DONE_LABEL);
@@ -240,7 +248,7 @@ function setup() {
   fetchCardMails();
 }
 
-// ===== 固定費の自動記帳 =====
+// ===== 日付 =====
 // 日付 → 'yyyy-MM-dd'。全明細に対して何度も呼ぶので、Google のサービス（Utilities.formatDate）は使わない
 const pad2_ = n => (n < 10 ? '0' : '') + n;
 function ymd_(d) {
@@ -318,6 +326,7 @@ function testHolidays() {
   Logger.log(y + '年の祝日：' + [...getHolidays_(y)].join(', '));
 }
 
+// ===== 固定費の自動記帳 =====
 // 固定費の y年 m月（m は 0始まり）分の引き落とし日と記録ID。対象外なら null
 function fixedOccurrence_(f, y, m) {
   const first = new Date(y, m, 1);
@@ -590,15 +599,9 @@ function widgetData_(key) {
 
 let sheetMemo_ = null;
 function getSheet_() {
-  if (sheetMemo_) return sheetMemo_;
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
-  // 古いシートに列を追加（見出しは1回でまとめて読む）
-  const head = sh.getRange(1, 1, 1, HEADERS.length).getValues()[0];
-  HEADERS.forEach((h, i) => { if (i >= 6 && head[i] === '') sh.getRange(1, i + 1).setValue(h); });
-  return sheetMemo_ = sh;
+  return sheetMemo_ || (sheetMemo_ = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME));
 }
 
-// 指定月のデータ（ym = '2026-10'）
 // ===== 家計簿の期間（〇月度） =====
 // y年m月度の開始日（m は 1始まり）。開始日が休日なら設定に応じてずらす
 function periodStart_(y, m, period) {
@@ -629,15 +632,15 @@ function getMonth(key, ym) {
   applyFixed_();
   const sh = getSheet_();
   const last = sh.getLastRow();
-  const period = getSettings_().period;
+  const st = getSettings_();
+  const period = st.period;
   if (ym === 'current') ym = currentPeriodYm_(period);
   const [y, m] = ym.split('-').map(Number);
   const P = periodRange_(y, m, period);
   const rows = last < 2 ? [] : sh.getRange(2, 1, last - 1, 10).getValues();
   ensureIds_(sh, rows);
-  const aliases = getSettings_().storeAlias;
-  // 分割された明細のグループ（元のID）
-  const splitBases = new Set(rows.map(r => String(r[5])).filter(id => id.includes('#split')).map(id => id.split('#split')[0]));
+  const aliases = st.storeAlias;
+  const splitBases = splitBases_(rows);
   const items = [];
   rows.forEach((r, i) => {
     const d = new Date(r[0]);
@@ -646,7 +649,6 @@ function getMonth(key, ym) {
     if (P.start <= ds && ds <= P.end) items.push(rowToItem_(r, i + 2, aliases, splitBases));
   });
   // 確定前：これから引き落とされる固定費（シートには書かず表示だけ）
-  const st = getSettings_();
   const known = knownIds_(rows.map(r => r[5]));
   const today = ymd_(new Date());
   // 「メールで確定」の照合用：月ごとの店名（元の店名・表示店名）
@@ -886,6 +888,11 @@ function transferTarget_(store, st) {
   return (valid.find(pm => pm.id === rule.to) || valid.find(pm => pm.type === 'prepaid') || valid[0] || {}).id || '';
 }
 
+// 分割された明細のグループ（元のID）
+function splitBases_(rows) {
+  return new Set(rows.map(r => String(r[5])).filter(id => id.includes('#split')).map(id => id.split('#split')[0]));
+}
+
 // シートの1行を画面用の明細に変換
 function rowToItem_(r, row, aliases, splitBases) {
   return {
@@ -900,7 +907,7 @@ function rowToItem_(r, row, aliases, splitBases) {
     category: String(r[3] || '未分類'),
     memo: String(r[4] || ''),
     source: sourceOf_(String(r[5] || '')),
-    excluded: r[6] === false || String(r[6]).toUpperCase() === 'FALSE',
+    excluded: isExcluded_(r),
     split: splitBases.has(String(r[5]).split('#split')[0]),
     group: String(r[5]).split('#split')[0],
     method: methodOfRow_(r),
@@ -908,7 +915,6 @@ function rowToItem_(r, row, aliases, splitBases) {
   };
 }
 
-// 全期間から店名で検索（元の店名・置き換え後・表示店名のどれかに含まれるもの）
 // カードの引き落としに含まれる明細（methodId の支払方法で、from〜to に使ったもの。入金・ATM引き出しは除く）
 function getCardEntries(key, methodId, from, to) {
   check_(key);
@@ -918,7 +924,7 @@ function getCardEntries(key, methodId, from, to) {
   const rows = sh.getRange(2, 1, last - 1, 10).getValues();
   ensureIds_(sh, rows);
   const st = getSettings_();
-  const splitBases = new Set(rows.map(r => String(r[5])).filter(id => id.includes('#split')).map(id => id.split('#split')[0]));
+  const splitBases = splitBases_(rows);
   const items = [];
   rows.forEach((r, i) => {
     if (!r[0] || r[9] === INCOME) return;
@@ -932,6 +938,7 @@ function getCardEntries(key, methodId, from, to) {
   return items;
 }
 
+// 全期間から店名で検索（元の店名・置き換え後・表示店名のどれかに含まれるもの）
 function searchEntries(key, q) {
   check_(key);
   const kw = norm_(q).trim();
@@ -942,7 +949,7 @@ function searchEntries(key, q) {
   const rows = sh.getRange(2, 1, last - 1, 10).getValues();
   ensureIds_(sh, rows);
   const aliases = getSettings_().storeAlias;
-  const splitBases = new Set(rows.map(r => String(r[5])).filter(id => id.includes('#split')).map(id => id.split('#split')[0]));
+  const splitBases = splitBases_(rows);
   const items = [];
   rows.forEach((r, i) => {
     if (!r[0]) return;
@@ -1024,8 +1031,7 @@ function newManualId_() {
   return 'manual:' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
 }
 
-// 以前の版で手入力の明細に共通ID「manual」を付けていたのを、1件ずつ別のIDに直す
-// 分割された明細（manual#split…）は、同じ日付・同じ元の店名で一番近い前の行を分割元とみなす
+// 明細のIDを整える（以前の共通ID「manual」・IDなし・重複を直す）
 function ensureIds_(sh, rows) {
   const ids = rows.map(r => String(r[5]));
   let changed = false;
@@ -1063,7 +1069,6 @@ function ensureIds_(sh, rows) {
 
 // 明細のIDから、今のシートの行番号を探す（行番号は削除などでずれるので、毎回探し直す）
 function rowOfId_(sh, id) {
-  if (typeof id === 'number') return id; // 古い画面から行番号で来た場合
   const last = sh.getLastRow();
   const ids = last < 2 ? [] : sh.getRange(2, 6, last - 1, 1).getValues();
   for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
@@ -1089,7 +1094,6 @@ function unsplitEntry(key, entryId) {
   rowsInGroup.filter(x => x !== keep).map(x => x.row).sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
 }
 
-// 複数の明細のカテゴリをまとめて変更
 // 固定費・定期入金のシートの1行
 function fixedRow_(f, o, amount) {
   return [o.date, amount, f.name, f.category, '固定費', o.id, true, '',
@@ -1115,6 +1119,7 @@ function confirmFixed(key, occId, amount) {
   sh.appendRow(fixedRow_(f, o, amt > 0 ? amt : f.amount));
 }
 
+// 複数の明細のカテゴリをまとめて変更
 function bulkCategory(key, entryIds, category) {
   check_(key);
   const sh = getSheet_();
@@ -1143,7 +1148,6 @@ function deleteEntry(key, entryId) {
   sh.deleteRow(row);
 }
 
-// 手動で今すぐ取り込み（画面の「更新」ボタン用）
 // ===== 外部の画面（GitHub Pages など）から呼ぶための入口 =====
 // 本文に {"fn": 関数名, "args": [...]} を送ると、結果を JSON で返す。
 // 呼べるのは下の一覧の関数だけで、どれも最初の引数の合言葉を確認する。
@@ -1179,6 +1183,7 @@ function act(key, name, args, ym) {
   return getMonth(key, ym || 'current');
 }
 
+// 手動で今すぐ取り込み（画面の「メールから更新」ボタン用）
 function syncNow(key) {
   check_(key);
   fetchCardMailsLocked_(); // act の中で順番待ち済みなので、ここでは待たない
