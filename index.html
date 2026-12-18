@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="build" content="7462a0c09fd9">
+<meta name="build" content="8b70b9f7cca3">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>家計簿</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -123,7 +123,7 @@
   .selbar .ctl button { padding:0 14px; min-height:44px; border:none; border-radius:10px; font-size:15px; }
   body.selecting .selbar { display:block; }
   body.selecting .fab, body.selecting .sync { display:none; }
-  .chips { display:flex; gap:6px; overflow-x:auto; padding:10px 0 4px; margin:0 -4px; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .chips { display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding:10px 0 4px; margin:0 -4px; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
   .chips::-webkit-scrollbar { display:none; }
   .chip { position:relative; flex:none; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:16px; padding:6px 12px; font-size:13px; }
   .chip .n { color:var(--sub); margin-left:5px; font-size:12px; }
@@ -133,7 +133,8 @@
   .finfo { font-size:13px; color:var(--sub); padding:6px 0 2px; }
   .finfo b { color:var(--text); }
   .finfo button { position:relative; background:none; border:none; color:var(--accent); font-size:13px; margin-left:6px; padding:0; }
-  .finfo button::after, .chip::after { content:''; position:absolute; inset:-8px -4px; }
+  .finfo button::after { content:''; position:absolute; inset:-8px -4px; }
+  .chip::after { content:''; position:absolute; inset:-4px -3px; }
   .bar.link { cursor:pointer; }
   .bar .brow { display:flex; justify-content:space-between; gap:8px; }
   .bar .bud { color:var(--sub); font-size:12px; }
@@ -205,7 +206,7 @@
   .srtools select { flex:1; min-width:0; font-size:15px; padding:8px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
   .srseg { margin:0; flex:none; }
   .srseg button { padding:6px 10px; font-size:13px; white-space:nowrap; }
-  .chiplabel { flex:none; align-self:center; font-size:11px; color:var(--sub); margin:0 2px 0 4px; }
+  .chiplabel { flex:none; align-self:center; width:4.4em; font-size:11px; color:var(--sub); margin:0 2px 0 4px; }
   .chip.pm.on { background:var(--text); border-color:var(--text); color:var(--bg); }
   .chip.pm.on .n { color:var(--bg); opacity:.7; }
   #outflow { cursor:pointer; }
@@ -1341,7 +1342,7 @@
       .sort((a, b) => (a === UNCAT ? -1 : b === UNCAT ? 1 : data.categories.indexOf(a) - data.categories.indexOf(b)));
     const chip = (c, label, n) => `<button class="chip${c === filterCat ? ' on' : ''}${c === UNCAT ? ' uncat' : ''}" onclick="setFilter(${jsq(c)})">${label}<span class="n">${n}</span></button>`;
     const chips = base.length
-      ? '<div class="chips">' + chip('', 'すべて', baseM.length)
+      ? '<div class="chips"><span class="chiplabel">カテゴリ</span>' + chip('', 'すべて', baseM.length)
         + present.map(c => chip(c, (c === UNCAT ? '⚠ ' : '') + esc(c), baseM.filter(i => i.category === c).length)).join('') + '</div>'
       : '';
     // 支払方法の絞り込み（その月に使われているものだけ）
@@ -2019,7 +2020,7 @@
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     // 画面は保存した版をすぐ出しているので、出したあとで新しい版がないか確認する
-    const BUILD = '7462a0c09fd9';
+    const BUILD = '8b70b9f7cca3';
     const checkUpdate = async () => {
       if (!navigator.serviceWorker.controller) return;
       try {
