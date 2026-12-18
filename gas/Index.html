@@ -892,19 +892,63 @@
   function openStartAdd() {
     if (startAdd) { const k = startAdd; startAdd = ''; openAdd(); setKind(k); }
   }
-  // 保存などの操作：画面はすぐ閉じて、サーバーから返ってきた最新データで表示し直す
+  // 保存などの操作：サーバーから返ってきた最新データで表示し直す
   function receive(d) {
     ++loadSeq; // 途中の読み込み結果は使わない
     cacheSet(d.ym, d);
     applyData(d, false);
     if (allMode()) runSearch();
   }
-  function act(name, args, after) {
-    setStale(true);
-    google.script.run.withSuccessHandler(d => { if (after) after(); receive(d); })
-      .withFailureHandler(e => { if (after) after(); setStale(false); alert('保存に失敗しました：' + e.message); load(); })
-      .act(KEY, name, args, curReady ? ym() : 'current');
+
+  // ===== 保存 =====
+  // local（画面の書き換え）を渡した操作は、画面にすぐ反映して待たずに使えるようにする。
+  // サーバーへの保存は裏で1件ずつ順番に送り、全部終わったら最新データで表示し直す
+  // （残高・引き落とし額などサーバーで計算する数字は、そのときに更新される）。
+  let saveQueue = Promise.resolve(), pendingActs = 0, tmpSeq = 0;
+  function act(name, args, after, local) {
+    if (local) applyLocal(local); else setStale(true);
+    pendingActs++; showSaving();
+    const req = curReady ? ym() : 'current';
+    saveQueue = saveQueue.then(() => new Promise(done => {
+      google.script.run.withSuccessHandler(d => {
+        pendingActs--; done();
+        if (after) after();
+        if (pendingActs) { cacheSet(d.ym, d); return; } // まだ後ろに保存が続く：最後の結果で表示する
+        showSaving();
+        if (!curReady || d.ym === ym()) receive(d);
+        else { cacheSet(d.ym, d); load(); }           // 保存中に別の月へ移動していたら、その月を読み直す
+      }).withFailureHandler(e => {
+        pendingActs--; done();
+        if (after) after();
+        setStale(false);
+        alert('保存に失敗しました：' + e.message + '\n最新の内容を読み込み直します。');
+        load();
+      }).act(KEY, name, args, req);
+    }));
   }
+  function showSaving() {
+    const el = document.getElementById('savingTxt');
+    if (el) el.style.display = pendingActs && !stale ? '' : 'none';
+  }
+  // 画面の明細一覧（と全期間検索の結果）を書き換えて、並べ直して表示する
+  function applyLocal(fn) {
+    const items = data.items.filter(i => i.kind !== 'cardpay');
+    fn(items, true);
+    if (allMode() && Array.isArray(searchData)) { fn(searchData, false); sortItems(searchData); }
+    sortItems(items);
+    data.items = items;
+    addCardRows(data);
+    render();
+  }
+  // サーバーと同じ並び：日付の新しい順、同じ日は分割した明細を隣り合わせに、そのあと行の順
+  function sortItems(items) {
+    const first = {};
+    items.forEach(it => { if (it.split && it.row) first[it.group] = Math.min(first[it.group] || Infinity, it.row); });
+    const pos = it => (it.split && first[it.group]) || it.row;
+    items.sort((a, b) => b.date.localeCompare(a.date) || pos(a) - pos(b) || a.row - b.row);
+  }
+  const inPeriod = date => !data.period || (data.period.start <= date && date <= data.period.end);
+  const isTmp = i => String(i.id).startsWith('tmp:');
 
   // ===== 読み込み（前回の表示をすぐ出して、裏で最新に更新） =====
   let stale = false, loadSeq = 0;
@@ -915,12 +959,14 @@
     document.body.classList.toggle('stale', on);
     const el = document.getElementById('loadingTxt');
     if (el) el.style.display = on ? '' : 'none';
+    showSaving();
   }
   function showHeader(d) {
     const [yy, mm] = d.ym.split('-').map(Number);
     document.getElementById('month').innerHTML = (d.custom
       ? `${yy}年${mm}月度<div class="prange">${md(d.period.start)}〜${md(d.period.end)}</div>`
-      : `${yy}年${mm}月`) + todayHtml() + '<div class="prange" id="loadingTxt" style="display:none">更新中…</div>';
+      : `${yy}年${mm}月`) + todayHtml() + '<div class="prange" id="loadingTxt" style="display:none">更新中…</div>'
+      + '<div class="prange" id="savingTxt" style="display:none">保存中…</div>';
   }
   // 今日の日付（どの月を見ていても今日のまま。タップで今日を含む月に戻る）
   function todayHtml() {
@@ -952,12 +998,14 @@
       setStale(true);                          // 同じ月なら今の表示のまま更新
     } else {
       const [yy, mm] = req === 'current' ? [cur.getFullYear(), cur.getMonth() + 1] : req.split('-').map(Number);
-      document.getElementById('month').innerHTML = `${yy}年${mm}月${data.custom ? '度' : ''}${todayHtml()}<div class="prange" id="loadingTxt">読み込み中…</div>`;
+      document.getElementById('month').innerHTML = `${yy}年${mm}月${data.custom ? '度' : ''}${todayHtml()}<div class="prange" id="loadingTxt">読み込み中…</div>`
+        + '<div class="prange" id="savingTxt" style="display:none">保存中…</div>';
       document.getElementById('list').innerHTML = '<div class="empty">読み込み中…</div>';
       setStale(true);
     }
     google.script.run.withSuccessHandler(d => {
       if (seq !== loadSeq) return;             // 途中で別の月に移動した場合は捨てる
+      if (pendingActs) return;                 // 保存中：保存前の内容かもしれないので使わない（保存が終わったら読み直す）
       cacheSet(req, d); cacheSet(d.ym, d);
       applyData(d, false);
       openStartAdd();
@@ -1421,6 +1469,7 @@
   function tapItem(k) {
     if (stale) return; // 更新中は古い内容を編集しないようにする
     const i = baseItems()[k];
+    if (isTmp(i)) { alert('保存中です。数秒後にもう一度開いてください。'); return; }
     if (i.kind === 'cardpay') { if (!selMode) openCardEntries(i.method, i.from, i.to, methodName(i.method), i.date); return; }
     if (!selMode) return openEdit(k);
     if (i.pending || i.kind === 'transfer') return;
@@ -1441,7 +1490,7 @@
     render();
   }
   function selectAll() {
-    const rows = visibleItems().map(x => x.i).filter(i => !i.pending && i.kind !== 'transfer' && i.kind !== 'cardpay').map(i => i.id);
+    const rows = visibleItems().map(x => x.i).filter(i => !i.pending && i.kind !== 'transfer' && i.kind !== 'cardpay' && !isTmp(i)).map(i => i.id);
     const all = rows.every(r => selected.has(r));
     rows.forEach(r => all ? selected.delete(r) : selected.add(r));
     render(); updateSelBar();
@@ -1455,7 +1504,8 @@
     if (!cat) { alert('変更後のカテゴリを選択してください'); return; }
     const rows = [...selected];
     endSelect();
-    act('bulkCategory', [rows, cat]);
+    const want = new Set(rows);
+    act('bulkCategory', [rows, cat], null, list => list.forEach((it, k) => { if (want.has(it.id)) list[k] = Object.assign({}, it, { category: cat }); }));
   }
 
   // ダイアログを開いたとき、入力欄（カレンダーやキーボード）が勝手に開かないようにする
@@ -1536,8 +1586,19 @@
         amtEditable ? parseMoney(document.getElementById('fEditAmount').value) : 0,
         addKind === 'income' ? editing.method : document.getElementById('fMethod').value,
         addKind];
+      const id = editing.id, store = args[4] || editing.aliasStore, editable = amtEditable;
       dlg.close();
-      act('updateEntry', args);
+      act('updateEntry', args, null, (list, main) => {
+        const k = list.findIndex(x => x.id === id);
+        if (k < 0) return;
+        const it = Object.assign({}, list[k], { kind: addKind, category: cat, memo, store,
+          excluded: addKind === 'transfer' ? false : excluded });
+        if (args[7] && (data.payMethods || []).some(m => m.id === args[7])) it.method = args[7];
+        if (/^\d{4}-\d{2}-\d{2}$/.test(args[5])) it.date = args[5];
+        if (editable && args[6] > 0) it.amount = args[6];
+        if (main && !inPeriod(it.date)) list.splice(k, 1); // 日付を別の月度に移した
+        else list[k] = it;
+      });
     } else {
       const amount = parseMoney(document.getElementById('fAmount').value);
       if (!amount) return;
@@ -1551,9 +1612,22 @@
         : { date: document.getElementById('fDate').value, amount,
             store: document.getElementById('fStore').value, category: cat, memo, excluded,
             method: document.getElementById('fMethod').value, kind: addKind };
+      const addLocal = (list, main) => {
+        if (!main || !inPeriod(entry.date)) return;
+        const id = 'tmp:' + (++tmpSeq);
+        const tr = entry.kind === 'transfer';
+        const store = tr ? (entry.store || '振替') : (entry.store || '');
+        list.push({ row: 1e9 + tmpSeq, id, group: id, date: entry.date, amount: entry.amount,
+          rawStore: store, aliasStore: store, store, memo: entry.memo || '', source: 'manual', split: false, pending: false,
+          kind: tr ? 'transfer' : entry.kind === 'income' ? 'income' : 'expense',
+          category: tr ? String(entry.to || 'cash') : (entry.category || '未分類'),
+          excluded: tr ? false : !!entry.excluded,
+          method: tr ? (fromM.id && fromM.id !== toM.id ? fromM.id : defaultMethodId('fixed'))
+            : entry.kind === 'income' ? defaultMethodId('fixed') : (entry.method || defaultMethodId('manual')) });
+      };
       if (keepOpen) {
         // 入力内容はそのまま残して、続けて追加できるようにする
-        act('addEntry', [entry]);
+        act('addEntry', [entry], null, addLocal);
         addCount++;
         const el = document.getElementById('addToast');
         el.textContent = `✓ 保存しました（${addCount}件目）：${entry.store || ''} ${yen(amount)}`;
@@ -1561,7 +1635,7 @@
         return;
       }
       dlg.close();
-      act('addEntry', [entry]);
+      act('addEntry', [entry], null, addLocal);
     }
   }
 
@@ -1651,8 +1725,9 @@
 
   function del() {
     if (!editing || !confirm('削除しますか？')) return;
+    const id = editing.id;
     dlg.close();
-    act('deleteEntry', [editing.id]);
+    act('deleteEntry', [id], null, list => { const k = list.findIndex(x => x.id === id); if (k >= 0) list.splice(k, 1); });
   }
 
   function sync() {
