@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="build" content="8b70b9f7cca3">
+<meta name="build" content="120f42a6b331">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>家計簿</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1150,23 +1150,24 @@
   // 保存などの操作：サーバーから返ってきた最新データで表示し直す
   function receive(d) {
     ++loadSeq; // 途中の読み込み結果は使わない
-    cacheSet(d.ym, d);
+    d._at = Date.now(); cacheSet(d.ym, d);
     applyData(d, false);
     if (allMode()) runSearch();
+    prefetchNeighbors();
   }
 
   // ===== 保存 =====
   // local（画面の書き換え）を渡した操作は、画面にすぐ反映して待たずに使えるようにする。
   // サーバーへの保存は裏で1件ずつ順番に送り、全部終わったら最新データで表示し直す
   // （残高・引き落とし額などサーバーで計算する数字は、そのときに更新される）。
-  let saveQueue = Promise.resolve(), pendingActs = 0, tmpSeq = 0;
+  let saveQueue = Promise.resolve(), pendingActs = 0, tmpSeq = 0, lastSaveAt = 0;
   function act(name, args, after, local) {
     if (local) applyLocal(local); else setStale(true);
     pendingActs++; showSaving();
     const req = curReady ? ym() : 'current';
     saveQueue = saveQueue.then(() => new Promise(done => {
       google.script.run.withSuccessHandler(d => {
-        pendingActs--; done();
+        pendingActs--; done(); lastSaveAt = Date.now();
         if (after) after();
         if (pendingActs) { cacheSet(d.ym, d); return; } // まだ後ろに保存が続く：最後の結果で表示する
         showSaving();
@@ -1244,11 +1245,17 @@
     cur = new Date(yy, mm - 1, 1); curReady = true;
     showHeader(d); render(); setStale(isStale);
   }
+  // 比べるための中身（取得した時刻は除く）
+  const sigOf = d => JSON.stringify(Object.assign({}, d, { _at: 0 }));
   function load() {
     const req = curReady ? ym() : 'current', seq = ++loadSeq;
     const cached = cacheGet(req);
+    const cachedSig = cached && cached.ym ? sigOf(cached) : '';
     if (cached && cached.ym) {
-      applyData(cached, true);                 // 前回の内容をすぐ表示
+      // 前回の内容をすぐ表示して、そのまま使えるようにする（最新の確認は裏で。上に小さく「更新中…」）
+      applyData(cached, false);
+      const el = document.getElementById('loadingTxt');
+      if (el) el.style.display = '';
     } else if (data.ym && (req === 'current' || data.ym === req)) {
       setStale(true);                          // 同じ月なら今の表示のまま更新
     } else {
@@ -1261,10 +1268,12 @@
     google.script.run.withSuccessHandler(d => {
       if (seq !== loadSeq) return;             // 途中で別の月に移動した場合は捨てる
       if (pendingActs) return;                 // 保存中：保存前の内容かもしれないので使わない（保存が終わったら読み直す）
-      cacheSet(req, d); cacheSet(d.ym, d);
-      applyData(d, false);
+      const same = sigOf(d) === cachedSig;
+      d._at = Date.now(); cacheSet(req, d); cacheSet(d.ym, d);
+      if (same) setStale(false);               // 前回と同じなら表示はそのまま（ちらつかせない）
+      else { applyData(d, false); if (allMode()) runSearch(); }
       openStartAdd();
-      if (allMode()) runSearch();
+      prefetchNeighbors();
     }).withFailureHandler(e => {
       if (seq !== loadSeq) return;
       setStale(false);
@@ -1272,6 +1281,26 @@
       if (el) { el.textContent = '読み込めませんでした（タップで再試行）'; el.classList.add('err'); el.style.display = ''; el.onclick = load; }
       if (document.getElementById('list').textContent.includes('読み込み中')) document.getElementById('list').innerHTML = '<div class="empty">読み込めませんでした</div>';
     }).getMonth(KEY, req);
+  }
+
+  // 前後の月を裏で読み込んでおく（切り替えたときに待たずに表示できるように）
+  // 5分以内に取ったもの（その後に保存していないもの）は取り直さない
+  let prefetchTimer = null;
+  function prefetchNeighbors() {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(() => {
+      if (!data.ym || pendingActs) return;
+      const [y, m] = data.ym.split('-').map(Number);
+      const keys = [-1, 1].map(n => { const t = new Date(y, m - 1 + n, 1); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'); });
+      keys.reduce((pr, k) => pr.then(() => new Promise(done => {
+        const c = cacheGet(k);
+        if (pendingActs || (c && c._at && Date.now() - c._at < 5 * 60e3 && c._at > lastSaveAt)) return done();
+        google.script.run.withSuccessHandler(d => {
+          if (!pendingActs) { d._at = Date.now(); cacheSet(d.ym, d); }
+          done();
+        }).withFailureHandler(() => done()).getMonth(KEY, k);
+      })), Promise.resolve());
+    }, 1200);
   }
 
   function render() {
@@ -2020,7 +2049,7 @@
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     // 画面は保存した版をすぐ出しているので、出したあとで新しい版がないか確認する
-    const BUILD = '8b70b9f7cca3';
+    const BUILD = '120f42a6b331';
     const checkUpdate = async () => {
       if (!navigator.serviceWorker.controller) return;
       try {
