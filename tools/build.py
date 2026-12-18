@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / 'gas' / 'Index.html'
 OUT = ROOT  # GitHub Pages はリポジトリ直下を公開している
-VERSION = '9'  # 画面を更新したら数字を上げると、iPhone側のキャッシュが入れ替わる
+VERSION = '10'  # 画面を更新したら数字を上げると、iPhone側のキャッシュが入れ替わる
 
 s = SRC.read_text(encoding='utf-8')
 
@@ -64,17 +64,18 @@ rep("  const KEY = '<?= key ?>';", r"""  // ===== 接続設定（この端末だ
   function saveSetup() {
     const v = document.getElementById('setupUrl').value.trim();
     let u;
-    try { u = new URL(v); } catch (_) { alert('URLの形が正しくありません'); return; }
+    try { u = new URL(v); } catch (_) { fieldErr('setupUrl', 'URLの形が正しくありません'); return; }
     const key = u.searchParams.get('key');
-    if (!/\/exec$/.test(u.pathname) || !key) { alert('末尾が「/exec?key=…」の家計簿のURLを貼り付けてください'); return; }
+    if (!/\/exec$/.test(u.pathname) || !key) { fieldErr('setupUrl', '末尾が「/exec?key=…」の家計簿のURLを貼り付けてください'); return; }
     try { localStorage.setItem('kakeibo:cfg', JSON.stringify({ api: u.origin + u.pathname, key })); }
     catch (_) { alert('この端末に保存できませんでした（プライベートブラウズでは保存できません）'); return; }
     location.reload();
   }
   function resetConnection() {
-    if (!confirm('この端末の接続設定を消して、最初からやり直しますか？\n（家計簿のデータは消えません）')) return;
-    try { localStorage.removeItem('kakeibo:cfg'); } catch (_) {}
-    location.reload();
+    actionSheet('この端末の接続設定を消して、最初からやり直します', [{ label: '接続設定を消す', red: true, fn: () => {
+      try { localStorage.removeItem('kakeibo:cfg'); } catch (_) {}
+      location.reload();
+    } }], '家計簿のデータは消えません。');
   }""")
 rep("  let startAdd = '<?= add ?>';", "  let startAdd = ['income', 'expense'].includes(new URLSearchParams(location.search).get('add')) ? new URLSearchParams(location.search).get('add') : '';")
 rep("  const INITIAL = <?!= initial ?>;", "  const INITIAL = null;")
