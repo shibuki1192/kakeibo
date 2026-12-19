@@ -38,6 +38,9 @@
   dialog { border:none; background:var(--card); color:var(--text); }
   dialog::backdrop { background:rgba(0,0,0,.4); }
   dialog input, dialog select { width:100%; font-size:17px; padding:10px; margin:6px 0 12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  /* iPhone の日付欄は既定の幅が広くはみ出すので、ほかの欄と同じ幅・高さ・左寄せにそろえる */
+  dialog input[type=date] { -webkit-appearance:none; appearance:none; display:block; min-width:0; min-height:calc(1.2em + 22px); text-align:left; }
+  dialog input[type=date]::-webkit-date-and-time-value { text-align:left; }
   .row { display:flex; gap:8px; }
   .row button { flex:1; padding:12px; font-size:16px; border-radius:10px; border:none; }
   .primary { background:var(--accent); color:#fff; }
@@ -248,7 +251,11 @@
   .gbtn.prom.txt { font-weight:600; }
   /* シート：下から出る画面。左上 ✕（キャンセル）、右上 ✓（保存）。上の帯を下へスワイプしても閉じる */
   dialog.sheet { margin:auto 0 0; width:100%; max-width:100%; max-height:calc(100dvh - 10px - env(safe-area-inset-top)); border-radius:18px 18px 0 0;
-    padding:0 16px calc(20px + env(safe-area-inset-bottom)); overflow-y:auto; overscroll-behavior:contain; }
+    padding:0 16px calc(20px + env(safe-area-inset-bottom)); overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; }
+  /* 上の帯と支出/入金/振替の切り替えをまとめて上に固定する */
+  .shead { position:sticky; top:0; z-index:5; margin:0 -16px 10px; padding:0 16px 12px; background:var(--card); }
+  .shead .sbar { position:static; }
+  .shead .seg { margin-bottom:0; }
   dialog.sheet[open] { animation:sheetUp .3s cubic-bezier(.2,.9,.25,1); }
   @keyframes sheetUp { from { transform:translateY(100%); } }
   @media (min-width:600px) { dialog.sheet { width:min(560px, 100%); margin:auto; border-radius:18px; max-height:88vh; padding-bottom:20px; } }
@@ -362,11 +369,12 @@
   <div class="toast" id="toast" role="status"></div>
 
   <dialog id="dlg" class="sheet">
-    <div class="sbar"><div class="slot"><button class="gbtn" onclick="requestClose(dlg)" aria-label="キャンセル"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div><div class="ttl" id="dlgTitle" tabindex="-1" autofocus></div><div class="slot r"><button class="gbtn prom" onclick="save()" aria-label="保存"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div></div>
+    <div class="shead"><div class="sbar"><div class="slot"><button class="gbtn" onclick="requestClose(dlg)" aria-label="キャンセル"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div><div class="ttl" id="dlgTitle" tabindex="-1" autofocus></div><div class="slot r"><button class="gbtn prom" onclick="save()" aria-label="保存"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div></div>
     <div class="seg" id="kindSeg">
       <button data-k="expense" onclick="setKind('expense')">支出</button>
       <button data-k="income" onclick="setKind('income')">入金</button>
       <button data-k="transfer" onclick="setKind('transfer')">振替</button>
+    </div>
     </div>
     <div id="addFields">
       <label class="label">日付</label><input type="date" id="fDate">
