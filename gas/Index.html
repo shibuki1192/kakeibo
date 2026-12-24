@@ -137,12 +137,12 @@
   .meter i.warn { background:#ff9500; }
   .meter i.over { background:#ff3b30; }
   .meter i.pend { background:repeating-linear-gradient(45deg, var(--sub) 0 3px, transparent 3px 6px); opacity:.6; }
-  .brest { font-size:11px; color:var(--sub); margin-top:3px; text-align:right; }
+  .bfoot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 8px; margin-top:3px; font-size:11px; color:var(--sub); }
+  .bfoot .brest { margin-left:auto; text-align:right; }
   .brest.over { color:#ff3b30; font-weight:600; }
   .budrow { display:flex; align-items:center; gap:8px; padding:6px 14px; border-bottom:1px solid var(--line); }
   .budrow:last-child { border:none; }
   .budrow .txt { flex:1; font-size:16px; }
-  .budrow .prev { font-size:13px; color:var(--sub); margin-top:2px; font-variant-numeric:tabular-nums; }
   dialog .budrow input { width:42%; margin:0; text-align:right; padding:8px; font-size:16px; }
   .item.uncat { background:rgba(255,149,0,.08); }
   .cat-uncat { color:#c76a00; font-weight:700; }
@@ -601,7 +601,7 @@
     });
   }
   // 閉じたとき、設定を変えた場合だけ明細を読み込み直す
-  function closeSettings() { setDlg.close(); if (setDirty) saving.then(load); }
+  function closeSettings() { setDlg.close(); if (setDirty) saving.then(() => { lastSaveAt = Date.now(); load(); }); } // 前後の月も取り直す
   function go(view) { stack.push(view); editMode = false; renderSet(); setDlg.scrollTop = 0; }
   function back() { stack.pop(); editMode = false; renderSet(); }
   // 戻る：入力途中なら確認する
@@ -837,10 +837,9 @@
       title = '予算';
       const cats = [...new Set(S.categories.concat(Object.keys(S.budgets)))].filter(c => !(S.offBudget || []).includes(c));
       const total = Object.values(S.budgets).reduce((a, x) => a + x, 0);
-      html = `<div class="hint" id="prevHead">先月の実績を読み込み中…</div>`
-        + `<div class="group">${cats.map(c => `<div class="budrow"><span class="txt">${esc(c)}${S.categories.includes(c) ? '' : '<div class="hint" style="margin:0;color:#ff9500">カテゴリに未登録</div>'}<div class="prev" data-prev="${esc(c)}">先月 …</div></span>`
+      html = `<div class="group">${cats.map(c => `<div class="budrow"><span class="txt">${esc(c)}${S.categories.includes(c) ? '' : '<div class="hint" style="margin:0;color:#ff9500">カテゴリに未登録</div>'}</span>`
           + `<input type="text" inputmode="numeric" class="money" placeholder="なし" value="${esc(fmtNum(S.budgets[c] || ''))}" onchange="setBudget(${jsq(c)}, this.value)"></div>`).join('')}</div>`
-        + `<div class="hint" style="font-size:14px;color:var(--text)">合計 <b id="budTotal">${yen(total)}</b> ／ 月<div class="prev" id="prevTotal"></div></div>`
+        + `<div class="hint" style="font-size:14px;color:var(--text)">合計 <b id="budTotal">${yen(total)}</b> ／ 月</div>`
         + hint('毎月同じ予算が使われます。空欄にするとそのカテゴリの予算はなしになります。「カテゴリに未登録」と出ているものは、カテゴリ名を同じにすると集計されます。予算外のカテゴリ（' + esc((S.offBudget || []).join('・') || 'なし') + '）はここに出ません。');
     }
     // 上の帯：左は ✕（最初の画面）か ＜（戻る）。右は「保存」（入力して確定する画面）か「編集／完了」（並び替え・削除できる一覧）
@@ -850,7 +849,6 @@
       : canEdit ? `<button class="gbtn txt${editMode ? ' prom' : ''}" onclick="toggleEdit()">${editMode ? '完了' : '編集'}</button>` : '';
     setNav(title, left, right);
     document.getElementById('setBody').innerHTML = html;
-    if (v.v === 'budget') loadPrevActual();
     enhanceFields(document.getElementById('setBody'));
     markClean(setDlg);
   }
@@ -1071,57 +1069,6 @@
     if (t) t.textContent = yen(Object.values(S.budgets).reduce((a, x) => a + x, 0));
   }
 
-  // ===== 予算の画面に出す「先月の実績」（今日を含む月度のひとつ前） =====
-  // 取得済みのデータがあればすぐ出し、古ければ裏で取り直して数字だけ差し替える（入力中の欄には触らない）
-  let prevSeq = 0;
-  async function loadPrevActual() {
-    const seq = ++prevSeq;
-    const fetchMonth = m => new Promise((ok, ng) => google.script.run.withSuccessHandler(ok).withFailureHandler(ng).getMonth(KEY, m));
-    let shown = false;
-    try {
-      const today = todayStr();
-      let now = cacheGet('current');
-      // 日付が変わって次の月度に入った・開始日の設定を変えたときは、今の月度をサーバーに聞き直す
-      if (!curReady || !now || !now.period || today < now.period.start || now.period.end < today) {
-        await saving;
-        now = await fetchMonth('current');
-      }
-      const [y, m] = now.ym.split('-').map(Number), p = new Date(y, m - 2, 1);
-      const k = p.getFullYear() + '-' + String(p.getMonth() + 1).padStart(2, '0');
-      const c = cacheGet(k);
-      if (seq !== prevSeq) return;
-      if (curReady && c && c.items) { showPrevActual(c); shown = true; }
-      if (shown && c._at && Date.now() - c._at < 5 * 60e3 && c._at > lastSaveAt && !pendingActs) return;
-      await Promise.all([saving, saveQueue]);   // 保存中の変更が入ったあとの数字を取る
-      const d = await fetchMonth(k);
-      if (!pendingActs) { d._at = Date.now(); cacheSet(d.ym, d); }
-      if (seq === prevSeq) showPrevActual(d);
-    } catch (_) {
-      const h = document.getElementById('prevHead');
-      if (seq !== prevSeq || shown || !h) return;
-      h.textContent = '先月の実績を読み込めませんでした';
-      document.querySelectorAll('#setBody [data-prev]').forEach(el => { el.textContent = '先月 －'; });
-    }
-  }
-  // 数え方は最初の画面のカテゴリ別と同じ（確定前を含み、集計外・入金・振替は除く）
-  function showPrevActual(d) {
-    const head = document.getElementById('prevHead');
-    if (!head) return; // もう別の画面に移っている
-    const by = {}, off = d.offBudget || [];
-    d.items.filter(i => i.kind === 'expense' && !i.excluded && !off.includes(i.category))
-      .forEach(i => { by[i.category] = (by[i.category] || 0) + i.amount; });
-    const [y, m] = d.ym.split('-').map(Number);
-    head.textContent = `先月の実績：${y}年${m}月` + (d.custom ? `度（${md(d.period.start)}〜${md(d.period.end)}）` : '');
-    const total = Object.values(by).reduce((a, v) => a + v, 0);
-    let rest = total; // 一覧に出ていないカテゴリの分
-    document.querySelectorAll('#setBody [data-prev]').forEach(el => {
-      const v = by[el.dataset.prev] || 0;
-      rest -= v;
-      el.textContent = '先月 ' + yen(v);
-    });
-    document.getElementById('prevTotal').textContent = '先月の実績 ' + yen(total) + (rest ? `（上の一覧にない未分類など ${yen(rest)} を含む）` : '');
-  }
-
   function resetSettings() {
     actionSheet('すべての設定を初期値に戻します', [{ label: '初期値に戻す', red: true, fn: () => {
       saving = saving.then(() => new Promise(r => google.script.run.withSuccessHandler(r).resetSettings(KEY)));
@@ -1277,6 +1224,25 @@
     }).getMonth(KEY, req);
   }
 
+  // '2026-12' の n か月後（負なら前）
+  function shiftYm(k, n) {
+    const [y, m] = k.split('-').map(Number), t = new Date(y, m - 1 + n, 1);
+    return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0');
+  }
+
+  // ひとつ前の月のカテゴリごとの支出（数え方は今月と同じ：確定前を含み、集計外は除く）。まだ読み込んでいなければ null
+  function prevByCat() {
+    const d = data.ym && cacheGet(shiftYm(data.ym, -1));
+    if (!d || !d.items || !d.period) return null;
+    // 家計簿の開始日を変えた直後など、期間がつながらない古いデータは使わない
+    const [y, m, day] = d.period.end.split('-').map(Number), n = new Date(y, m - 1, day + 1);
+    const next = n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0');
+    if (next !== data.period.start) return null;
+    const by = {};
+    d.items.filter(i => i.kind === 'expense' && !i.excluded).forEach(i => by[i.category] = (by[i.category] || 0) + i.amount);
+    return by;
+  }
+
   // 前後の月を裏で読み込んでおく（切り替えたときに待たずに表示できるように）
   // 5分以内に取ったもの（その後に保存していないもの）は取り直さない
   let prefetchTimer = null;
@@ -1284,13 +1250,15 @@
     clearTimeout(prefetchTimer);
     prefetchTimer = setTimeout(() => {
       if (!data.ym || pendingActs) return;
-      const [y, m] = data.ym.split('-').map(Number);
-      const keys = [-1, 1].map(n => { const t = new Date(y, m - 1 + n, 1); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'); });
+      const keys = [-1, 1].map(n => shiftYm(data.ym, n));
       keys.reduce((pr, k) => pr.then(() => new Promise(done => {
         const c = cacheGet(k);
         if (pendingActs || (c && c._at && Date.now() - c._at < 5 * 60e3 && c._at > lastSaveAt)) return done();
         google.script.run.withSuccessHandler(d => {
-          if (!pendingActs) { d._at = Date.now(); cacheSet(d.ym, d); }
+          if (!pendingActs) {
+            d._at = Date.now(); cacheSet(d.ym, d);
+            if (k === shiftYm(data.ym, -1) && prevSig !== JSON.stringify(prevByCat())) renderByCat(); // 先月の実績が変わったときだけ
+          }
           done();
         }).withFailureHandler(() => done()).getMonth(KEY, k);
       })), Promise.resolve());
@@ -1318,44 +1286,10 @@
     renderOutflow();
     renderIncome(inc);
 
-    // カテゴリ別（予算つき）
-    const budgets = data.budgets || {};
-    const byCat = {}, pendCat = {};
-    counted.forEach(i => byCat[i.category] = (byCat[i.category] || 0) + i.amount);
-    pend.forEach(i => pendCat[i.category] = (pendCat[i.category] || 0) + i.amount);
-    const order = c => c === UNCAT ? -1 : (data.categories.indexOf(c) + 1 || 999);
-    const names = [...new Set(Object.keys(byCat).concat(Object.keys(budgets), Object.keys(pendCat)))]
-      .sort((a, b) => order(a) - order(b));
-
-    const budTotal = Object.values(budgets).reduce((a, v) => a + v, 0);
-    // 予算と比べる支出：確定前を含め、予算外のカテゴリは除く
-    const spent = counted.concat(pend).filter(i => !isOff(i.category)).reduce((a, i) => a + i.amount, 0);
-    // 予算の残り（カテゴリ別の上に表示）
-    const budHead = budTotal
-      ? `<div class="budhead${spent > budTotal ? ' over' : ''}"><span class="label">${spent > budTotal ? '予算オーバー' : '予算残り'}</span>`
-        + `<b>${yen(Math.abs(budTotal - spent))}</b><span class="bt">予算 ${yen(budTotal)}</span></div>`
-      : '';
-
-    document.getElementById('byCat').innerHTML = budHead + (names.length
-      ? names.map(c => {
-          const off = isOff(c);
-          const v = byCat[c] || 0, b = off ? 0 : budgets[c] || 0, pv = pendCat[c] || 0;
-          const used = v + pv; // 確定前も含めて予算と比べる
-          let meter = '';
-          if (b) {
-            const pct = Math.min(v / b, 1) * 100, ppct = Math.max(Math.min(used / b, 1) * 100 - pct, 0);
-            const cls = used > b ? 'over' : used >= b * 0.8 ? 'warn' : '';
-            meter = `<div class="meter"><i class="${cls}" style="width:${pct}%"></i><i class="pend" style="width:${ppct}%"></i></div>`
-              + `<div class="brest${used > b ? ' over' : ''}">${used > b ? yen(used - b) + ' オーバー' : '残り ' + yen(b - used)}${pv ? '（うち確定前 ' + yen(pv) + '）' : ''}</div>`;
-          }
-          return `<div class="bar link${c === UNCAT ? ' uncat' : ''}${c === filterCat ? ' on' : ''}" onclick="setFilter(${jsq(c)})">`
-            + `<div class="brow"><span class="bname">${c === UNCAT ? '⚠ ' : ''}${esc(c)}${off ? '<span class="offtag">予算外</span>' : ''}</span><span>${yen(used)}${b ? `<span class="bud"> / ${yen(b)}</span>` : ''}</span></div>${meter}</div>`;
-        }).join('')
-      : '<div class="empty">データなし</div>');
-
     // カテゴリの絞り込み
     const base = baseItems();
     if (filterCat && !base.some(i => i.category === filterCat)) filterCat = '';
+    renderByCat(); // 絞り込みが決まってから（明細のないカテゴリを選択中の色にしない）
     if (filterMethod && !base.some(i => matchMethod(i, filterMethod))) filterMethod = '';
     const view = visibleItems();
     // 件数は、もう一方の絞り込みをかけた状態で数える
@@ -1398,6 +1332,52 @@
         + (view.length ? '' : `<div class="empty">${searchBusy ? '検索中…' : '該当する明細はありません'}</div>`)
       : '<div class="empty">この月の明細はありません</div>';
 
+  }
+
+  // カテゴリ別（予算・先月の実績つき）
+  let prevSig = '';
+  function renderByCat() {
+    const exp = data.items.filter(i => i.kind === 'expense' && !i.excluded);
+    const pend = exp.filter(i => i.pending), counted = exp.filter(i => !i.pending);
+    const prev = prevByCat();
+    prevSig = JSON.stringify(prev);
+    const prevLabel = inPeriod(todayStr()) ? '先月' : '前月'; // 今月以外を見ているときは「前月」
+    const budgets = data.budgets || {};
+    const byCat = {}, pendCat = {};
+    counted.forEach(i => byCat[i.category] = (byCat[i.category] || 0) + i.amount);
+    pend.forEach(i => pendCat[i.category] = (pendCat[i.category] || 0) + i.amount);
+    const order = c => c === UNCAT && (byCat[c] || pendCat[c]) ? -1 : (data.categories.indexOf(c) + 1 || 999);
+    const names = [...new Set(Object.keys(byCat).concat(Object.keys(budgets), Object.keys(pendCat), Object.keys(prev || {})))]
+      .sort((a, b) => order(a) - order(b));
+
+    const budTotal = Object.values(budgets).reduce((a, v) => a + v, 0);
+    // 予算と比べる支出：確定前を含め、予算外のカテゴリは除く
+    const spent = counted.concat(pend).filter(i => !isOff(i.category)).reduce((a, i) => a + i.amount, 0);
+    // 予算の残り（カテゴリ別の上に表示）
+    const budHead = budTotal
+      ? `<div class="budhead${spent > budTotal ? ' over' : ''}"><span class="label">${spent > budTotal ? '予算オーバー' : '予算残り'}</span>`
+        + `<b>${yen(Math.abs(budTotal - spent))}</b><span class="bt">予算 ${yen(budTotal)}</span></div>`
+      : '';
+
+    document.getElementById('byCat').innerHTML = budHead + (names.length
+      ? names.map(c => {
+          const off = isOff(c);
+          const v = byCat[c] || 0, b = off ? 0 : budgets[c] || 0, pv = pendCat[c] || 0;
+          const used = v + pv; // 確定前も含めて予算と比べる
+          const last = prev ? `<span>${prevLabel} ${yen(prev[c] || 0)}</span>` : '';
+          let meter = '', rest = '';
+          if (b) {
+            const pct = Math.min(v / b, 1) * 100, ppct = Math.max(Math.min(used / b, 1) * 100 - pct, 0);
+            const cls = used > b ? 'over' : used >= b * 0.8 ? 'warn' : '';
+            meter = `<div class="meter"><i class="${cls}" style="width:${pct}%"></i><i class="pend" style="width:${ppct}%"></i></div>`;
+            rest = `<span class="brest${used > b ? ' over' : ''}">${used > b ? yen(used - b) + ' オーバー' : '残り ' + yen(b - used)}${pv ? '（うち確定前 ' + yen(pv) + '）' : ''}</span>`;
+          }
+          const foot = last || rest ? `<div class="bfoot">${last}${rest}</div>` : '';
+          const un = c === UNCAT && used > 0; // 先月だけにある未分類は警告にしない
+          return `<div class="bar link${un ? ' uncat' : ''}${c === filterCat ? ' on' : ''}" onclick="setFilter(${jsq(c)})">`
+            + `<div class="brow"><span class="bname">${un ? '⚠ ' : ''}${esc(c)}${off ? '<span class="offtag">予算外</span>' : ''}</span><span>${yen(used)}${b ? `<span class="bud"> / ${yen(b)}</span>` : ''}</span></div>${meter}${foot}</div>`;
+        }).join('')
+      : '<div class="empty">データなし</div>');
   }
 
   // 日付ごとの見出し行（その日の合計つき）

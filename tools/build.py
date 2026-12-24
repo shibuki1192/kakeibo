@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / 'gas' / 'Index.html'
 OUT = ROOT  # GitHub Pages はリポジトリ直下を公開している
-VERSION = '10'  # 画面を更新したら数字を上げると、iPhone側のキャッシュが入れ替わる
+VERSION = '11'  # 画面を更新したら数字を上げると、iPhone側のキャッシュが入れ替わる
 
 s = SRC.read_text(encoding='utf-8')
 
@@ -91,21 +91,33 @@ rep("""  if (INITIAL && INITIAL.ym) { receive(INITIAL); cacheSet('current', INIT
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     // 画面は保存した版をすぐ出しているので、出したあとで新しい版がないか確認する
     const BUILD = '__BUILD__';
+    let checkedAt = 0, waiting = false;
     const checkUpdate = async () => {
-      if (!navigator.serviceWorker.controller) return;
+      if (!navigator.serviceWorker.controller || waiting) return;
+      checkedAt = Date.now();
       try {
         const r = await fetch('index.html?fresh=' + Date.now(), { cache: 'no-store' });
         if (!r.ok) return;
         const m = /<meta name="build" content="([^"]+)"/.exec(await r.text());
-        if (!m || m[1] === BUILD) return;
-        // 新しい版を保存できた。入力中でなければ、その場で1回だけ開き直す（入力中なら次に開いたとき）
+        if (!m || m[1] === BUILD || waiting) return;
+        // 新しい版を保存できた。操作の途中でなければ1回だけ開き直す（途中なら終わるまで待つ）
         let done = ''; try { done = sessionStorage.getItem('kakeibo:reloaded'); } catch (_) {}
-        if (done === m[1] || document.querySelector('dialog[open]')) return;
-        try { sessionStorage.setItem('kakeibo:reloaded', m[1]); } catch (_) { return; }
-        location.reload();
+        if (done === m[1]) return;
+        waiting = true;
+        const swap = async () => {
+          await saving; // 設定の保存が終わるまで待つ
+          if (document.querySelector('dialog[open]') || pendingActs || selMode || document.activeElement.matches('input, select, textarea')) { setTimeout(swap, 1000); return; }
+          try { sessionStorage.setItem('kakeibo:reloaded', m[1]); } catch (_) { return; }
+          location.reload();
+        };
+        swap();
       } catch (_) {}
     };
     setTimeout(checkUpdate, 1500);
+    // iPhone ではアプリを閉じても裏に残っていて、開いても読み込み直さないことが多い。画面に戻ったときも確認する
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - checkedAt > 30e3) checkUpdate();
+    });
   }""")
 
 # 設定画面に「接続設定をやり直す」を追加
