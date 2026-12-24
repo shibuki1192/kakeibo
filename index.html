@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="build" content="afffbeadc5b1">
+<meta name="build" content="7cca118ef65d">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>家計簿</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -153,6 +153,7 @@
   .budrow { display:flex; align-items:center; gap:8px; padding:6px 14px; border-bottom:1px solid var(--line); }
   .budrow:last-child { border:none; }
   .budrow .txt { flex:1; font-size:16px; }
+  .budrow .prev { font-size:13px; color:var(--sub); margin-top:2px; font-variant-numeric:tabular-nums; }
   dialog .budrow input { width:42%; margin:0; text-align:right; padding:8px; font-size:16px; }
   .item.uncat { background:rgba(255,149,0,.08); }
   .cat-uncat { color:#c76a00; font-weight:700; }
@@ -904,9 +905,10 @@
       title = '予算';
       const cats = [...new Set(S.categories.concat(Object.keys(S.budgets)))].filter(c => !(S.offBudget || []).includes(c));
       const total = Object.values(S.budgets).reduce((a, x) => a + x, 0);
-      html = `<div class="group">${cats.map(c => `<div class="budrow"><span class="txt">${esc(c)}${S.categories.includes(c) ? '' : '<div class="hint" style="margin:0;color:#ff9500">カテゴリに未登録</div>'}</span>`
+      html = `<div class="hint" id="prevHead">先月の実績を読み込み中…</div>`
+        + `<div class="group">${cats.map(c => `<div class="budrow"><span class="txt">${esc(c)}${S.categories.includes(c) ? '' : '<div class="hint" style="margin:0;color:#ff9500">カテゴリに未登録</div>'}<div class="prev" data-prev="${esc(c)}">先月 …</div></span>`
           + `<input type="text" inputmode="numeric" class="money" placeholder="なし" value="${esc(fmtNum(S.budgets[c] || ''))}" onchange="setBudget(${jsq(c)}, this.value)"></div>`).join('')}</div>`
-        + `<div class="hint" style="font-size:14px;color:var(--text)">合計 <b id="budTotal">${yen(total)}</b> ／ 月</div>`
+        + `<div class="hint" style="font-size:14px;color:var(--text)">合計 <b id="budTotal">${yen(total)}</b> ／ 月<div class="prev" id="prevTotal"></div></div>`
         + hint('毎月同じ予算が使われます。空欄にするとそのカテゴリの予算はなしになります。「カテゴリに未登録」と出ているものは、カテゴリ名を同じにすると集計されます。予算外のカテゴリ（' + esc((S.offBudget || []).join('・') || 'なし') + '）はここに出ません。');
     }
     // 上の帯：左は ✕（最初の画面）か ＜（戻る）。右は「保存」（入力して確定する画面）か「編集／完了」（並び替え・削除できる一覧）
@@ -916,6 +918,7 @@
       : canEdit ? `<button class="gbtn txt${editMode ? ' prom' : ''}" onclick="toggleEdit()">${editMode ? '完了' : '編集'}</button>` : '';
     setNav(title, left, right);
     document.getElementById('setBody').innerHTML = html;
+    if (v.v === 'budget') loadPrevActual();
     enhanceFields(document.getElementById('setBody'));
     markClean(setDlg);
   }
@@ -1134,6 +1137,57 @@
     persist();
     const t = document.getElementById('budTotal');
     if (t) t.textContent = yen(Object.values(S.budgets).reduce((a, x) => a + x, 0));
+  }
+
+  // ===== 予算の画面に出す「先月の実績」（今日を含む月度のひとつ前） =====
+  // 取得済みのデータがあればすぐ出し、古ければ裏で取り直して数字だけ差し替える（入力中の欄には触らない）
+  let prevSeq = 0;
+  async function loadPrevActual() {
+    const seq = ++prevSeq;
+    const fetchMonth = m => new Promise((ok, ng) => google.script.run.withSuccessHandler(ok).withFailureHandler(ng).getMonth(KEY, m));
+    let shown = false;
+    try {
+      const today = todayStr();
+      let now = cacheGet('current');
+      // 日付が変わって次の月度に入った・開始日の設定を変えたときは、今の月度をサーバーに聞き直す
+      if (!curReady || !now || !now.period || today < now.period.start || now.period.end < today) {
+        await saving;
+        now = await fetchMonth('current');
+      }
+      const [y, m] = now.ym.split('-').map(Number), p = new Date(y, m - 2, 1);
+      const k = p.getFullYear() + '-' + String(p.getMonth() + 1).padStart(2, '0');
+      const c = cacheGet(k);
+      if (seq !== prevSeq) return;
+      if (curReady && c && c.items) { showPrevActual(c); shown = true; }
+      if (shown && c._at && Date.now() - c._at < 5 * 60e3 && c._at > lastSaveAt && !pendingActs) return;
+      await Promise.all([saving, saveQueue]);   // 保存中の変更が入ったあとの数字を取る
+      const d = await fetchMonth(k);
+      if (!pendingActs) { d._at = Date.now(); cacheSet(d.ym, d); }
+      if (seq === prevSeq) showPrevActual(d);
+    } catch (_) {
+      const h = document.getElementById('prevHead');
+      if (seq !== prevSeq || shown || !h) return;
+      h.textContent = '先月の実績を読み込めませんでした';
+      document.querySelectorAll('#setBody [data-prev]').forEach(el => { el.textContent = '先月 －'; });
+    }
+  }
+  // 数え方は最初の画面のカテゴリ別と同じ（確定前を含み、集計外・入金・振替は除く）
+  function showPrevActual(d) {
+    const head = document.getElementById('prevHead');
+    if (!head) return; // もう別の画面に移っている
+    const by = {}, off = d.offBudget || [];
+    d.items.filter(i => i.kind === 'expense' && !i.excluded && !off.includes(i.category))
+      .forEach(i => { by[i.category] = (by[i.category] || 0) + i.amount; });
+    const [y, m] = d.ym.split('-').map(Number);
+    head.textContent = `先月の実績：${y}年${m}月` + (d.custom ? `度（${md(d.period.start)}〜${md(d.period.end)}）` : '');
+    const total = Object.values(by).reduce((a, v) => a + v, 0);
+    let rest = total; // 一覧に出ていないカテゴリの分
+    document.querySelectorAll('#setBody [data-prev]').forEach(el => {
+      const v = by[el.dataset.prev] || 0;
+      rest -= v;
+      el.textContent = '先月 ' + yen(v);
+    });
+    document.getElementById('prevTotal').textContent = '先月の実績 ' + yen(total) + (rest ? `（上の一覧にない未分類など ${yen(rest)} を含む）` : '');
   }
 
   function resetSettings() {
@@ -2057,7 +2111,7 @@
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     // 画面は保存した版をすぐ出しているので、出したあとで新しい版がないか確認する
-    const BUILD = 'afffbeadc5b1';
+    const BUILD = '7cca118ef65d';
     const checkUpdate = async () => {
       if (!navigator.serviceWorker.controller) return;
       try {
