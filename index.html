@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="build" content="77dd6a7e1d04">
+<meta name="build" content="e004caa9a612">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>家計簿</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -142,14 +142,16 @@
   .bar .brow { display:flex; justify-content:space-between; gap:8px; }
   .bar .bud { color:var(--sub); font-size:12px; }
   .bar.on .bname { color:var(--accent); font-weight:600; }
+  .bar .bname .bprev { font-weight:400; }
   .bar.uncat .bname { color:#c76a00; font-weight:600; }
   .meter { position:relative; height:6px; border-radius:3px; background:var(--line); overflow:hidden; margin-top:5px; display:flex; }
   .meter i { display:block; height:100%; background:#34c759; }
   .meter i.warn { background:#ff9500; }
   .meter i.over { background:#ff3b30; }
   .meter i.pend { background:repeating-linear-gradient(45deg, var(--sub) 0 3px, transparent 3px 6px); opacity:.6; }
-  .bfoot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 8px; margin-top:3px; font-size:11px; color:var(--sub); }
-  .bfoot .brest { margin-left:auto; text-align:right; }
+  .bar .bprev { display:inline-block; margin-left:8px; font-size:12px; color:var(--sub); white-space:nowrap; }
+  .bar .bamt { flex:none; white-space:nowrap; }
+  .brest { font-size:11px; color:var(--sub); margin-top:3px; text-align:right; }
   .brest.over { color:#ff3b30; font-weight:600; }
   .budrow { display:flex; align-items:center; gap:8px; padding:6px 14px; border-bottom:1px solid var(--line); }
   .budrow:last-child { border:none; }
@@ -1432,18 +1434,17 @@
           const off = isOff(c);
           const v = byCat[c] || 0, b = off ? 0 : budgets[c] || 0, pv = pendCat[c] || 0;
           const used = v + pv; // 確定前も含めて予算と比べる
-          const last = prev ? `<span>${prevLabel} ${yen(prev[c] || 0)}</span>` : '';
-          let meter = '', rest = '';
+          const last = prev ? `<span class="bprev">${prevLabel} ${yen(prev[c] || 0)}</span>` : '';
+          let meter = '';
           if (b) {
             const pct = Math.min(v / b, 1) * 100, ppct = Math.max(Math.min(used / b, 1) * 100 - pct, 0);
             const cls = used > b ? 'over' : used >= b * 0.8 ? 'warn' : '';
-            meter = `<div class="meter"><i class="${cls}" style="width:${pct}%"></i><i class="pend" style="width:${ppct}%"></i></div>`;
-            rest = `<span class="brest${used > b ? ' over' : ''}">${used > b ? yen(used - b) + ' オーバー' : '残り ' + yen(b - used)}${pv ? '（うち確定前 ' + yen(pv) + '）' : ''}</span>`;
+            meter = `<div class="meter"><i class="${cls}" style="width:${pct}%"></i><i class="pend" style="width:${ppct}%"></i></div>`
+              + `<div class="brest${used > b ? ' over' : ''}">${used > b ? yen(used - b) + ' オーバー' : '残り ' + yen(b - used)}${pv ? '（うち確定前 ' + yen(pv) + '）' : ''}</div>`;
           }
-          const foot = last || rest ? `<div class="bfoot">${last}${rest}</div>` : '';
           const un = c === UNCAT && used > 0; // 先月だけにある未分類は警告にしない
           return `<div class="bar link${un ? ' uncat' : ''}${c === filterCat ? ' on' : ''}" onclick="setFilter(${jsq(c)})">`
-            + `<div class="brow"><span class="bname">${un ? '⚠ ' : ''}${esc(c)}${off ? '<span class="offtag">予算外</span>' : ''}</span><span>${yen(used)}${b ? `<span class="bud"> / ${yen(b)}</span>` : ''}</span></div>${meter}${foot}</div>`;
+            + `<div class="brow"><span class="bname">${un ? '⚠ ' : ''}${esc(c)}${off ? '<span class="offtag">予算外</span>' : ''}${last}</span><span class="bamt">${yen(used)}${b ? `<span class="bud"> / ${yen(b)}</span>` : ''}</span></div>${meter}</div>`;
         }).join('')
       : '<div class="empty">データなし</div>');
   }
@@ -2091,7 +2092,7 @@
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     // 画面は保存した版をすぐ出しているので、出したあとで新しい版がないか確認する
-    const BUILD = '77dd6a7e1d04';
+    const BUILD = 'e004caa9a612';
     let checkedAt = 0, waiting = false;
     const checkUpdate = async () => {
       if (!navigator.serviceWorker.controller || waiting) return;
