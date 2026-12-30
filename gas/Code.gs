@@ -61,9 +61,13 @@ const CONFIG = {
   },
 };
 
-const HEADERS = ['日付', '金額', '店名', 'カテゴリ', 'メモ', 'メールID', '集計', '表示店名', '支払方法', '区分'];
+const HEADERS = ['日付', '金額', '店名', 'カテゴリ', 'メモ', 'メールID', '集計', '表示店名', '支払方法', '区分', 'オーソリ'];
 const INCOME = '入金'; // 区分列（J列）が「入金」なら入金、空なら支出
 const TRANSFER = '振替'; // 「振替」なら口座から現金・チャージ式への移動（カテゴリ列＝移動先の支払方法ID）
+// オーソリ列（K列）：'オーソリ'＝与信枠の確認だけの利用（支出に入れない） / 明細のID＝そのオーソリの返金（入金の行） / '確認済'＝お知らせに出さない
+const AUTH = 'オーソリ';
+const CHECKED = '確認済';
+const COLS = HEADERS.length;
 
 // ===== 設定の読み書き（画面から編集） =====
 let fixedById_ = null;
@@ -424,6 +428,9 @@ function fetchCardMailsLocked_() {
   // 記録済みのメール（分割・重複で付いた「#…」は除いて比べる）と、削除したメール
   const known = new Set(sh.getRange(2, 6, Math.max(sh.getLastRow() - 1, 1), 1).getValues().flat().map(x => String(x).split('#')[0]));
   getSkippedMail_().forEach(x => known.add(x));
+  const notices = getMailNotices_();
+  notices.forEach(n => known.add(n.id));
+  const newNotices = [];
   // 同じ会話の中の古いメールは読まない（検索の範囲より前のもの）
   const oldest = backfill ? new Date(MAIL_BACKFILL_.after.replace(/\//g, '-') + 'T00:00:00') : new Date(Date.now() - 35 * 864e5);
   const label = GmailApp.getUserLabelByName(CONFIG.DONE_LABEL) || GmailApp.createLabel(CONFIG.DONE_LABEL);
@@ -442,13 +449,18 @@ function fetchCardMailsLocked_() {
         if (r) {
           const method = methodForSender_(msg.getFrom(), st.payMethods);
           const tr = transferTarget_(r.store, st);
-          if (tr) { // au Pay へのチャージなど：支出ではなく振替として記録
+          if (r.refund) { // 金額がマイナスの通知：返金
+            sh.appendRow(refundRow_(sh, st, r, id, method, msg));
+          } else if (tr) { // au Pay へのチャージなど：支出ではなく振替として記録
             sh.appendRow([r.date, r.amount, r.store, tr, '', id, true, '', method, TRANSFER]);
           } else {
             const counted = !st.excludeStores.some(w => norm_(r.store).includes(norm_(w)));
             sh.appendRow([r.date, r.amount, r.store, guessCategory_(r.store, st.storeRules), '', id, counted, '', method]);
           }
           known.add(id);
+        } else {
+          const type = noticeType_(msg);
+          if (type) { newNotices.push({ id, type, date: ymd_(msg.getDate()) }); known.add(id); }
         }
       });
       th.addLabel(label);
@@ -456,6 +468,7 @@ function fetchCardMailsLocked_() {
     if (threads.length < 50) { finished = true; break; }
     if (Date.now() - started > 4 * 60 * 1000) break; // Apps Script の時間制限（6分）の前にやめる
   }
+  if (newNotices.length) saveMailNotices_(notices.concat(newNotices));
   if (backfill && finished) setProps_({ [MAIL_BACKFILL_.key]: new Date().toISOString() });
 }
 
@@ -465,14 +478,14 @@ function parseMail_(msg) {
 
   // 金額
   const amountPatterns = [
-    /(?:ご?利用金額|お支払い?金額|ご請求金額|金額)\s*[:：]?\s*[¥￥]?\s*([0-9,，]+)\s*円?/,
+    /(?:ご?利用金額|お支払い?金額|ご請求金額|金額)\s*[:：]?\s*[-−－▲△]?\s*[¥￥]?\s*[-−－▲△]?\s*([0-9,，]+)\s*円?/,
     /[¥￥]\s*([0-9,，]+)/,
     /([0-9,，]+)\s*円/,
   ];
-  let amount = null;
+  let amount = null, refund = false;
   for (const p of amountPatterns) {
     const m = body.match(p);
-    if (m) { amount = Number(m[1].replace(/[,，]/g, '')); break; }
+    if (m) { refund = p === amountPatterns[0] && /[-−－▲△]/.test(m[0]); amount = Number(m[1].replace(/[,，]/g, '')); break; }
   }
   if (!amount) return null;
 
@@ -491,7 +504,153 @@ function parseMail_(msg) {
   const dm = body.match(/(?:ご?利用日時?)\s*[:：]?\s*(\d{4})[\/年.\-](\d{1,2})[\/月.\-](\d{1,2})/);
   if (dm) date = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]));
 
-  return { date, amount, store };
+  return { date, amount, store, refund };
+}
+
+// ===== オーソリ（与信枠の確認だけの利用）と返金 =====
+const DAY_MS_ = 864e5;
+const isAuth_ = r => r[10] === AUTH && r[9] !== INCOME && r[9] !== TRANSFER;
+const daysBetween_ = (a, b) => Math.round((new Date(b).setHours(0, 0, 0, 0) - new Date(a).setHours(0, 0, 0, 0)) / DAY_MS_);
+// オーソリの明細（ID → 行）
+function authMap_(rows) {
+  const m = {};
+  rows.forEach(r => { if (r[0] && isAuth_(r)) m[String(r[5])] = r; });
+  return m;
+}
+// 入金の行が、オーソリの返金か（元の明細がオーソリでなくなっていたら、ふつうの入金として扱う）
+const isAuthRefund_ = (r, auths) => r[9] === INCOME && !!r[10] && !!auths[String(r[10])];
+const isInstantAuth_ = (r, methods) => methodType_(methodOfRow_(r), methods) === 'instant';
+
+// 期間 P に口座へ戻った、オーソリの返金（入金には数えないが、残高には足す）
+function authRefundsOf_(rows, P, methods, until) {
+  const auths = authMap_(rows);
+  return rows.reduce((a, r) => {
+    if (!r[0] || isExcluded_(r) || !isAuthRefund_(r, auths) || !isInstantAuth_(auths[String(r[10])], methods)) return a;
+    const ds = ymd_(new Date(r[0]));
+    return ds >= P.start && ds <= P.end && (!until || ds <= until) ? a + (Number(r[1]) || 0) : a;
+  }, 0);
+}
+
+// 金額がマイナスの通知から、返金の行を作る。同じ店・同じ金額の、まだ返金されていないオーソリがあれば組にする
+function refundRow_(sh, st, r, id, method, msg) {
+  const last = sh.getLastRow();
+  const rows = last < 2 ? [] : sh.getRange(2, 1, last - 1, COLS).getValues();
+  const done = new Set(rows.filter(x => x[9] === INCOME && x[10]).map(x => String(x[10])));
+  let hits = rows.filter(x => x[0] && isAuth_(x) && !done.has(String(x[5])) && Number(x[1]) === r.amount
+    && norm_(x[2]) === norm_(r.store) && methodOfRow_(x) === method && daysBetween_(x[0], r.date) >= 0 && daysBetween_(x[0], r.date) <= 120);
+  if (hits.length > 1) { // いくつもあるときは、承認番号が同じものを探す
+    const no = approvalNo_(msg);
+    const same = no ? hits.filter(x => sourceOf_(x[5]) === 'mail' && approvalNo_(mailById_(String(x[5]).split('#')[0])) === no) : [];
+    hits = same.length ? same : [];
+  }
+  // 口座以外（カードなど）の返金は、口座への入金ではないので集計外にしておく
+  const instant = methodType_(method, st.payMethods) === 'instant';
+  const cat = st.incomeCategories.includes('返金') ? '返金' : (st.incomeCategories[0] || '未分類');
+  return [r.date, r.amount, r.store, cat, instant ? '' : '口座以外への返金', id, instant, '', method, INCOME, hits.length ? String(hits[0][5]) : ''];
+}
+function mailById_(id) {
+  try { return GmailApp.getMessageById(id); } catch (_) { return null; }
+}
+function approvalNo_(msg) {
+  const m = msg && /承認番号\s*[:：]?\s*(\d+)/.exec(msg.getPlainBody());
+  return m ? m[1] : '';
+}
+
+// 金額を読み取れない通知のうち、知らせるもの（noamt：金額が書かれていない利用 / diff：確定金額との差額の調整）
+function noticeType_(msg) {
+  const body = msg.getPlainBody();
+  if (/差額の調整/.test(body)) return 'diff';
+  if (/ご利用を受け付けました/.test(body) && /ご利用額は[^\n]*ご確認ください/.test(body)) return 'noamt';
+  return '';
+}
+// 知らせる通知の一覧。確認済みのものも、もう一度知らせないように残しておく（取り込みは直近35日なので、60日で消す）
+function getMailNotices_() {
+  const v = props_().mailNotices;
+  return v ? JSON.parse(v) : [];
+}
+function saveMailNotices_(list) {
+  const from = ymd_(new Date(Date.now() - 60 * DAY_MS_));
+  setProps_({ mailNotices: JSON.stringify(list.filter(n => n.date >= from).slice(-100)) });
+}
+function markMailNotice_(id) {
+  saveMailNotices_(getMailNotices_().map(n => n.id === id ? Object.assign({}, n, { done: 1 }) : n));
+}
+
+// 画面に出すお知らせ：取り直しの候補（reauth）、返金の組み合わせの候補（refund）、金額のわからない通知（noamt・diff）
+const NOTICE_DAYS_ = 120;
+function notices_(rows, st) {
+  const now = new Date(), out = [];
+  const recent = r => daysBetween_(r[0], now) <= NOTICE_DAYS_;
+  const name = r => String(r[7] || '') || applyAlias_(String(r[2] || ''), st.storeAlias);
+  // 口座のオーソリで、まだ返金を記録していないもの
+  const linked = new Set(rows.filter(r => r[9] === INCOME && r[10]).map(r => String(r[10])));
+  const open = rows.filter(r => r[0] && isAuth_(r) && isInstantAuth_(r, st.payMethods) && !linked.has(String(r[5])));
+
+  // 同じ店・同じ金額・同じ支払方法の利用が、日をおいてまた来たもの
+  // ふつうの買い物や毎月の支払いを拾いすぎないよう、1,000円以上で5〜27日後のものだけ。オーソリの印を付けたことがある店は60日以内なら知らせる
+  const authStores = new Set(rows.filter(isAuth_).map(r => norm_(r[2])));
+  const groups = {};
+  rows.forEach(r => {
+    if (!r[0] || r[9] === INCOME || r[9] === TRANSFER || isExcluded_(r) || !r[2] || sourceOf_(r[5]) !== 'mail' || String(r[5]).includes('#')) return;
+    const k = [norm_(r[2]), r[1], methodOfRow_(r)].join('\n');
+    (groups[k] = groups[k] || []).push(r);
+  });
+  Object.values(groups).forEach(g => {
+    g.sort((a, b) => new Date(a[0]) - new Date(b[0]));
+    g.forEach((r, i) => {
+      const p = g[i - 1];
+      if (!p || p[10] || !recent(r)) return; // 前の分がオーソリか、別々の買い物（確認済）なら知らせない
+      const gap = daysBetween_(p[0], r[0]);
+      const hit = authStores.has(norm_(r[2])) ? gap >= 1 && gap <= 60 : Number(r[1]) >= 1000 && gap >= 5 && gap <= 27;
+      if (hit) out.push({ type: 'reauth', id: String(r[5]), prev: String(p[5]), date: ymd_(new Date(r[0])), prevDate: ymd_(new Date(p[0])), store: name(r), amount: Number(r[1]) });
+    });
+  });
+  // 「返金」の入金と同じ金額の、返金を記録していないオーソリがあるもの
+  rows.forEach(r => {
+    if (!r[0] || r[9] !== INCOME || r[10] || r[3] !== '返金' || isExcluded_(r) || !recent(r)) return;
+    const hit = open.some(a => Number(a[1]) === Number(r[1]) && daysBetween_(a[0], r[0]) >= 0 && daysBetween_(a[0], r[0]) <= NOTICE_DAYS_);
+    if (hit) out.push({ type: 'refund', id: String(r[5]), date: ymd_(new Date(r[0])), store: name(r), amount: Number(r[1]) });
+  });
+  getMailNotices_().filter(n => !n.done).forEach(n => out.push({ type: n.type, id: n.id, date: n.date }));
+  out.sort((a, b) => b.date.localeCompare(a.date));
+  return {
+    notices: out,
+    // 返金と組にできるオーソリ（新しい順）
+    openAuths: open.map(r => ({ id: String(r[5]), date: ymd_(new Date(r[0])), store: name(r), amount: Number(r[1]) }))
+      .sort((a, b) => b.date.localeCompare(a.date)),
+  };
+}
+
+// お知らせから、明細にオーソリの印を付ける
+function markAuth(key, entryId) {
+  check_(key);
+  const sh = getSheet_();
+  const row = rowOfId_(sh, entryId);
+  const r = sh.getRange(row, 1, 1, COLS).getValues()[0];
+  if (r[9] === INCOME || r[9] === TRANSFER) throw new Error('支出の明細だけに付けられます');
+  sh.getRange(row, COLS).setValue(AUTH);
+}
+// 入金の明細を、オーソリの返金として組にする
+function linkRefund(key, incomeId, authId) {
+  check_(key);
+  const sh = getSheet_();
+  const row = rowOfId_(sh, incomeId);
+  sh.getRange(row, COLS).setValue(authLink_(sh, authId, incomeId));
+}
+// 返金と組にできるか確かめて、組にする明細のIDを返す
+function authLink_(sh, authId, incomeId) {
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, COLS).getValues();
+  if (!authMap_(rows)[String(authId)]) throw new Error('オーソリの明細が見つかりませんでした');
+  if (rows.some(r => r[9] === INCOME && String(r[10]) === String(authId) && String(r[5]) !== String(incomeId || ''))) throw new Error('このオーソリの返金は、もう記録されています');
+  return String(authId);
+}
+// お知らせを確認済みにする（取り直しの候補は前の分、返金の候補は入金の明細のID）
+function dismissNotice(key, type, id) {
+  check_(key);
+  if (type === 'noamt' || type === 'diff') { markMailNotice_(String(id)); return; }
+  const sh = getSheet_();
+  const cell = sh.getRange(rowOfId_(sh, id), COLS);
+  if (!cell.getValue()) cell.setValue(CHECKED);
 }
 
 // 全角/半角・大文字/小文字を区別せずに比較するための正規化
@@ -533,7 +692,7 @@ function applyRulesToUncategorized(key) {
   const last = sh.getLastRow();
   if (last < 2) return 0;
   const rules = getSettings_().storeRules;
-  const vals = sh.getRange(2, 1, last - 1, 10).getValues();
+  const vals = sh.getRange(2, 1, last - 1, COLS).getValues();
   let n = 0;
   vals.forEach((r, i) => {
     if (String(r[3]) !== '未分類' || r[9] === INCOME || r[9] === TRANSFER) return;
@@ -599,7 +758,14 @@ function widgetData_(key) {
 
 let sheetMemo_ = null;
 function getSheet_() {
-  return sheetMemo_ || (sheetMemo_ = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME));
+  if (sheetMemo_) return sheetMemo_;
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+  if (!props_().authColumn) { // 「オーソリ」の列を足す（1回だけ）
+    if (sh.getMaxColumns() < COLS) sh.insertColumnsAfter(sh.getMaxColumns(), COLS - sh.getMaxColumns());
+    sh.getRange(1, COLS).setValue(HEADERS[COLS - 1]);
+    setProps_({ authColumn: '1' });
+  }
+  return sheetMemo_ = sh;
 }
 
 // ===== 家計簿の期間（〇月度） =====
@@ -637,16 +803,17 @@ function getMonth(key, ym) {
   if (ym === 'current') ym = currentPeriodYm_(period);
   const [y, m] = ym.split('-').map(Number);
   const P = periodRange_(y, m, period);
-  const rows = last < 2 ? [] : sh.getRange(2, 1, last - 1, 10).getValues();
+  const rows = last < 2 ? [] : sh.getRange(2, 1, last - 1, COLS).getValues();
   ensureIds_(sh, rows);
   const aliases = st.storeAlias;
   const splitBases = splitBases_(rows);
+  const auths = authMap_(rows);
   const items = [];
   rows.forEach((r, i) => {
     const d = new Date(r[0]);
     if (!r[0]) return;
     const ds = ymd_(d);
-    if (P.start <= ds && ds <= P.end) items.push(rowToItem_(r, i + 2, aliases, splitBases));
+    if (P.start <= ds && ds <= P.end) items.push(rowToItem_(r, i + 2, aliases, splitBases, auths));
   });
   // 確定前：これから引き落とされる固定費（シートには書かず表示だけ）
   const known = knownIds_(rows.map(r => r[5]));
@@ -717,8 +884,8 @@ function getMonth(key, ym) {
   let bank = null, cash = null;
   const sb = startBalance_(ym, rows, st, 'bank');
   if (sb) {
-    const inAll = incomeOf_(rows, P) + pendIncome;                       // この期間の入金（予定を含む）
-    const inNow = now ? incomeOf_(rows, P, today) : inAll;               // 今日までの入金
+    const inAll = incomeOf_(rows, P) + authRefundsOf_(rows, P, st.payMethods) + pendIncome;                       // この期間の入金（予定を含む）
+    const inNow = now ? incomeOf_(rows, P, today) + authRefundsOf_(rows, P, st.payMethods, today) : inAll;               // 今日までの入金
     const outAll = outflow.bankOut + pendBankOut;                        // この期間に口座から出る額（予定を含む）
     const outNow = now ? oToday.bankOut : outAll;                        // 今日までに出た額
     bank = { start: sb.amount, source: sb.source, state,
@@ -733,7 +900,8 @@ function getMonth(key, ym) {
       current: now ? sc.amount + oToday.toCash - oToday.cash : null,
       end: sc.amount + outflow.toCash - outflow.cash - pendCash };
   }
-  return { ym, period: P, custom: period.day !== 1 || period.shift !== 'none', bank, cash,
+  const nt = notices_(rows, st);
+  return { ym, period: P, notices: nt.notices, openAuths: nt.openAuths, custom: period.day !== 1 || period.shift !== 'none', bank, cash,
     cardDue, items, incomeCategories: st.incomeCategories, budgets: st.budgets, outflow, offBudget: st.offBudget,
     // 予算外のカテゴリがカテゴリ一覧になければ足しておく
     categories: [...new Set(st.categories.concat(st.offBudget, ['未分類']))],
@@ -807,14 +975,16 @@ function periodYmOf_(date, period) {
 function computeOutflow_(rows, P, methods, until) {
   const today = ymd_(new Date());
   const list = rows.filter(r => r[0] && r[9] !== INCOME).map(r => ({
-    ds: ymd_(new Date(r[0])), amt: Number(r[1]) || 0, mid: methodOfRow_(r),
+    ds: ymd_(new Date(r[0])), amt: Number(r[1]) || 0, mid: methodOfRow_(r), auth: isAuth_(r),
     toCash: r[9] === TRANSFER && methodType_(String(r[3]), methods) === 'cash', // 口座 → 現金（ATM）
   }));
   let instant = 0, cash = 0, prepaid = 0, toCash = 0;
+  let hold = 0; // オーソリ：出金には数えないが、返金までは口座から出ている
   list.forEach(x => {
     if (x.ds < P.start || x.ds > P.end || (until && x.ds > until)) return;
     if (x.toCash) { toCash += x.amt; return; } // 手元に移すだけなので出金には入れない
     const t = methodType_(x.mid, methods);
+    if (x.auth) { if (t === 'instant') hold += x.amt; return; }
     if (t === 'cash') cash += x.amt;            // 現金：出金に含める
     else if (t === 'prepaid') prepaid += x.amt; // チャージ式：チャージしたときに出金済み
     else if (t === 'instant') instant += x.amt;
@@ -830,20 +1000,21 @@ function computeOutflow_(rows, P, methods, until) {
       const ps = ymd_(pay);
       if (ps < P.start || ps > P.end || (until && ps > until)) continue;
       const fs = ymd_(from), cs = ymd_(close);
-      const amount = list.filter(x => x.mid === m.id && x.ds >= fs && x.ds <= cs).reduce((a, x) => a + x.amt, 0);
+      const amount = list.filter(x => !x.auth && x.mid === m.id && x.ds >= fs && x.ds <= cs).reduce((a, x) => a + x.amt, 0);
       cards.push({ method: m.id, name: m.name, payDate: ps, from: fs, to: cs, amount, closed: cs < today });
     }
   });
   const cardTotal = cards.reduce((a, c) => a + c.amount, 0);
-  return { instant, cash, prepaid, toCash, cards, cardTotal, total: instant + cash + cardTotal,
-    bankOut: instant + cardTotal + toCash }; // 口座から出ていく額（現金払いは除き、ATMで下ろした分を含む）
+  return { instant, cash, prepaid, toCash, hold, cards, cardTotal, total: instant + cash + cardTotal,
+    bankOut: instant + cardTotal + toCash + hold }; // 口座から出ていく額（現金払いは除き、ATMで下ろした分とオーソリを含む）
 }
 
 // ===== 口座残高 =====
 const isExcluded_ = r => r[6] === false || String(r[6]).toUpperCase() === 'FALSE';
-// 期間 P の入金（確定済み）。until を指定するとその日まで
+// 期間 P の入金（確定済み。オーソリの返金は除く）。until を指定するとその日まで
 function incomeOf_(rows, P, until) {
-  return rows.filter(r => r[0] && r[9] === INCOME && !isExcluded_(r)).reduce((a, r) => {
+  const auths = authMap_(rows);
+  return rows.filter(r => r[0] && r[9] === INCOME && !isExcluded_(r) && !isAuthRefund_(r, auths)).reduce((a, r) => {
     const ds = ymd_(new Date(r[0]));
     return ds >= P.start && ds <= P.end && (!until || ds <= until) ? a + (Number(r[1]) || 0) : a;
   }, 0);
@@ -861,7 +1032,7 @@ function startBalance_(ym, rows, st, which) {
     if (`${y}-${String(m).padStart(2, '0')}` >= ym) break;
     const P = periodRange_(y, m, st.period);
     const o = computeOutflow_(rows, P, st.payMethods);
-    amount += which === 'cash' ? o.toCash - o.cash : incomeOf_(rows, P) - o.bankOut;
+    amount += which === 'cash' ? o.toCash - o.cash : incomeOf_(rows, P) + authRefundsOf_(rows, P, st.payMethods) - o.bankOut;
     if (++m > 12) { m = 1; y++; }
   }
   return { amount, source: 'carry', from: prev };
@@ -894,7 +1065,8 @@ function splitBases_(rows) {
 }
 
 // シートの1行を画面用の明細に変換
-function rowToItem_(r, row, aliases, splitBases) {
+function rowToItem_(r, row, aliases, splitBases, auths) {
+  const auth = isAuth_(r), org = isAuthRefund_(r, auths) ? auths[String(r[10])] : null;
   return {
     row,
     id: String(r[5] || ''), // 明細を特定するID（行番号はずれることがあるので、操作にはこちらを使う）
@@ -907,7 +1079,10 @@ function rowToItem_(r, row, aliases, splitBases) {
     category: String(r[3] || '未分類'),
     memo: String(r[4] || ''),
     source: sourceOf_(String(r[5] || '')),
-    excluded: isExcluded_(r),
+    excluded: isExcluded_(r) || auth || !!org, // オーソリとその返金は、支出・入金に数えない
+    noCount: isExcluded_(r),                   // 「集計しない」のスイッチの値
+    auth,
+    refundOf: org ? { id: String(org[5]), date: ymd_(new Date(org[0])), store: String(org[7] || '') || applyAlias_(String(org[2] || ''), aliases), amount: Number(org[1]) || 0 } : null,
     split: splitBases.has(String(r[5]).split('#split')[0]),
     group: String(r[5]).split('#split')[0],
     method: methodOfRow_(r),
@@ -921,18 +1096,18 @@ function getCardEntries(key, methodId, from, to) {
   const sh = getSheet_();
   const last = sh.getLastRow();
   if (last < 2) return [];
-  const rows = sh.getRange(2, 1, last - 1, 10).getValues();
+  const rows = sh.getRange(2, 1, last - 1, COLS).getValues();
   ensureIds_(sh, rows);
   const st = getSettings_();
   const splitBases = splitBases_(rows);
   const items = [];
   rows.forEach((r, i) => {
-    if (!r[0] || r[9] === INCOME) return;
+    if (!r[0] || r[9] === INCOME || isAuth_(r)) return;
     if (r[9] === TRANSFER && methodType_(String(r[3]), st.payMethods) === 'cash') return;
     if (methodOfRow_(r) !== methodId) return;
     const ds = ymd_(new Date(r[0]));
     if (ds < from || ds > to) return;
-    items.push(rowToItem_(r, i + 2, st.storeAlias, splitBases));
+    items.push(rowToItem_(r, i + 2, st.storeAlias, splitBases, {}));
   });
   items.sort((a, b) => a.date.localeCompare(b.date) || a.row - b.row);
   return items;
@@ -946,14 +1121,15 @@ function searchEntries(key, q) {
   const sh = getSheet_();
   const last = sh.getLastRow();
   if (last < 2) return [];
-  const rows = sh.getRange(2, 1, last - 1, 10).getValues();
+  const rows = sh.getRange(2, 1, last - 1, COLS).getValues();
   ensureIds_(sh, rows);
   const aliases = getSettings_().storeAlias;
   const splitBases = splitBases_(rows);
+  const auths = authMap_(rows);
   const items = [];
   rows.forEach((r, i) => {
     if (!r[0]) return;
-    const it = rowToItem_(r, i + 2, aliases, splitBases);
+    const it = rowToItem_(r, i + 2, aliases, splitBases, auths);
     if ([it.rawStore, it.aliasStore, it.store].some(t => norm_(t).includes(kw))) items.push(it);
   });
   items.sort((a, b) => b.date.localeCompare(a.date) || a.row - b.row);
@@ -970,16 +1146,20 @@ function addEntry(key, e) {
       from ? from.id : defaultMethod_('fixed'), TRANSFER]);
     return;
   }
+  // e.auth：支出なら true でオーソリ、入金なら返金するオーソリのID / e.notice：このもとになったお知らせ（確認済みにする）
+  const mark = e.kind === 'income' ? (e.auth ? authLink_(getSheet_(), e.auth) : '') : e.auth === true ? AUTH : '';
   getSheet_().appendRow([new Date(y, m - 1, d), Number(e.amount), e.store || '', e.category || '未分類', e.memo || '', newManualId_(), !e.excluded, '',
     e.kind === 'income' ? defaultMethod_('fixed') : String(e.method || defaultMethod_('manual')),
-    e.kind === 'income' ? INCOME : '']);
+    e.kind === 'income' ? INCOME : '', mark]);
+  if (e.notice) markMailNotice_(String(e.notice));
 }
 
-function updateEntry(key, entryId, category, memo, excluded, storeName, date, amount, method, kind) {
+// auth：支出なら true / false（オーソリ）、入金なら返金するオーソリのID（なければ空）。渡されなければ今のまま
+function updateEntry(key, entryId, category, memo, excluded, storeName, date, amount, method, kind, auth) {
   check_(key);
   const sh = getSheet_();
   const row = rowOfId_(sh, entryId);
-  const range = sh.getRange(row, 1, 1, 10);
+  const range = sh.getRange(row, 1, 1, COLS);
   const r = range.getValues()[0]; // 1行をまとめて読み、最後にまとめて書く
   // 区分の変更（支出・入金・振替）。振替のときは category に振替先の支払方法ID、method に振替元が入る
   if (kind === 'expense' || kind === 'income' || kind === 'transfer') {
@@ -998,6 +1178,10 @@ function updateEntry(key, entryId, category, memo, excluded, storeName, date, am
   r[3] = category;
   r[4] = memo || '';
   r[6] = !excluded;
+  const keep = r[10] === CHECKED ? CHECKED : '';
+  if (r[9] === TRANSFER) r[10] = '';
+  else if (isIncome) r[10] = auth === undefined ? (r[10] === AUTH ? '' : r[10]) : auth && auth !== true ? (String(auth) === String(r[10]) ? r[10] : authLink_(sh, auth, entryId)) : keep;
+  else r[10] = auth === true || (auth === undefined && r[10] === AUTH) ? AUTH : keep;
   range.setValues([r]);
 }
 
@@ -1007,7 +1191,7 @@ function splitEntry(key, entryId, parts) {
   check_(key);
   const sh = getSheet_();
   const row = rowOfId_(sh, entryId);
-  const r = sh.getRange(row, 1, 1, 10).getValues()[0];
+  const r = sh.getRange(row, 1, 1, COLS).getValues()[0];
   const total = Number(r[1]);
   parts = (parts || []).map(p => ({ amount: Math.round(Number(p.amount)), category: String(p.category || '未分類'), memo: String(p.memo || '') }));
   if (parts.length < 2 || parts.some(p => !(p.amount > 0))) throw new Error('分割の内容が正しくありません');
@@ -1022,7 +1206,7 @@ function splitEntry(key, entryId, parts) {
   sh.getRange(row, 4).setValue(parts[0].category);
   sh.getRange(row, 5).setValue(parts[0].memo);
   parts.slice(1).forEach(p => {
-    sh.appendRow([r[0], p.amount, r[2], p.category, p.memo, baseId + '#split' + Utilities.getUuid().slice(0, 8), r[6], r[7], r[8], r[9]]);
+    sh.appendRow([r[0], p.amount, r[2], p.category, p.memo, baseId + '#split' + Utilities.getUuid().slice(0, 8), r[6], r[7], r[8], r[9], r[10] === AUTH ? AUTH : '']);
   });
 }
 
@@ -1166,7 +1350,8 @@ function doPost(e) {
 }
 
 // ===== 画面からの操作：保存して、そのまま最新の表示データを返す（やり取りを1回で済ませる） =====
-const ACTIONS_ = { addEntry, updateEntry, splitEntry, unsplitEntry, confirmFixed, bulkCategory, deleteEntry, syncNow, setStartBalance, applyRulesToUncategorized };
+const ACTIONS_ = { addEntry, updateEntry, splitEntry, unsplitEntry, confirmFixed, bulkCategory, deleteEntry, syncNow, setStartBalance, applyRulesToUncategorized,
+  markAuth, linkRefund, dismissNotice };
 function act(key, name, args, ym) {
   check_(key);
   const fn = ACTIONS_[name];

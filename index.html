@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="build" content="e004caa9a612">
+<meta name="build" content="81d0a0b30089">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>家計簿</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -84,6 +84,16 @@
   .item.excl .store, .item.excl .amt { color:var(--sub); }
   .item.excl .amt { text-decoration:line-through; }
   .src.excl { background:var(--line); color:var(--sub); }
+  .src.auth { background:rgba(88,86,214,.16); color:#5856d6; }
+  @media (prefers-color-scheme: dark) { .src.auth { color:#a5a3ff; } }
+  /* 確認してほしいこと（オーソリの取り直し・金額のない通知など） */
+  .nt-row { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:8px 0; border:none; border-top:1px solid var(--line);
+    background:none; color:var(--text); font-size:15px; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  .nt-row:active { background-color:var(--press); }
+  .nt-row .t { flex:1; min-width:0; }
+  .nt-row .sub { font-size:12px; color:var(--sub); margin-top:1px; }
+  .nt-row .chev { color:var(--sub); font-size:18px; }
+  .nt-row.more { justify-content:center; color:var(--accent); }
   .item .orig { font-size:11px; color:var(--sub); margin-top:1px; word-break:break-all; }
   .sticky { position:sticky; top:0; z-index:10; background:var(--bg);
     margin:-16px -16px 12px; padding:calc(16px + env(safe-area-inset-top)) 16px 4px;
@@ -354,6 +364,7 @@
   </div>
   </div>
 
+  <div class="card" id="noticeCard" style="display:none"></div>
   <!-- 今月の収支 → 入金：出金 → 口座：現金 → 支出 -->
   <div class="pair">
     <div class="card" id="balanceSpendCard" style="display:none"></div>
@@ -421,9 +432,15 @@
     <label class="label" id="fCatLabel">カテゴリ</label><select id="fCat"></select>
     <div id="methodBox"><label class="label" id="fMethodLabel">支払方法</label><select id="fMethod"></select></div>
     <label class="label">メモ</label><input type="text" id="fMemo">
+    <div id="refundBox"><label class="label">オーソリの返金</label><select id="fRefund"></select></div>
+    <div id="authBox">
+      <label class="swrow" style="margin-bottom:4px"><span>オーソリ（与信枠の確認）</span><input type="checkbox" class="switch" id="fAuth" onchange="authUi()"></label>
+      <div class="hint" id="authHint"></div>
+    </div>
     <label class="swrow" id="exclBox"><span id="fExclLabel">支出として集計しない</span><input type="checkbox" class="switch" id="fExcl"></label>
     <div class="addtoast" id="addToast"></div>
     <button class="rowbtn" id="btnMore" onclick="save(true)">保存して続ける</button>
+    <button class="rowbtn" id="btnRefund" onclick="openRefund(editing)">返金を記録</button>
     <div id="dupBox"><button class="rowbtn" onclick="duplicateEntry()">この明細を複製して追加</button></div>
     <div id="splitBtns">
       <button class="rowbtn" onclick="openSplit()">分割する</button>
@@ -1340,7 +1357,8 @@
     const inc = data.items.filter(i => i.kind === 'income');   // 入金
     const pend = exp.filter(i => i.pending);
     const counted = exp.filter(i => !i.excluded && !i.pending);
-    const excl = exp.filter(i => i.excluded && !i.pending);
+    const excl = exp.filter(i => i.excluded && !i.auth && !i.pending);
+    const authItems = exp.filter(i => i.auth);
     const sum = a => yen(a.reduce((s, i) => s + i.amount, 0));
     // 支出 ＝ 確定済み ＋ 確定前
     document.getElementById('total').textContent = sum(counted.concat(pend));
@@ -1351,8 +1369,10 @@
     const dueTxt = due.length ? '（' + due.map(x => Number(x.ym.slice(5, 7)) + unit + ' ' + yen(x.amount)).join('／') + '）' : '';
     document.getElementById('exclTotal').innerHTML =
       `<div>予定額：${sum(counted.concat(pend).filter(isFuture))} を含む</div><div>後払い：${yen(dueTotal)} を含む${dueTxt}</div>`
-      + `<div>集計外：${sum(excl)} を除く</div>`;
+      + `<div>集計外：${sum(excl)} を除く</div>`
+      + (authItems.length ? `<div>オーソリ：${sum(authItems)} を除く</div>` : '');
 
+    renderNotices();
     renderOutflow();
     renderIncome(inc);
 
@@ -1513,7 +1533,11 @@
     if (i.memo && i.memo !== '固定費') out.push(`<span class="mtxt">${esc(i.memo)}</span>`);
     if (i.split) out.push('<span class="src split">分割</span>');
     if (i.pending) out.push(i.overdue ? '<span class="src pend overdue">未着</span>' : '<span class="src pend">確定前</span>');
-    if (i.excluded && i.kind !== 'transfer') out.push('<span class="src excl">集計外</span>');
+    if (i.auth) {
+      out.push('<span class="src auth">オーソリ</span>');
+      if (methodTypeOf(i.method) === 'instant') out.push(`<span class="mtxt">${isOpenAuth(i.id) || isTmp(i) ? '返金待ち' : '返金済み'}</span>`);
+    } else if (i.refundOf) out.push('<span class="src auth">オーソリの返金</span>');
+    else if (i.excluded && i.kind !== 'transfer') out.push('<span class="src excl">集計外</span>');
     return out.join('');
   }
   // 支払方法の短い名前（ラベル。なければ名前）
@@ -1547,7 +1571,8 @@
           + `<div class="sub">${md(c.from)}〜${md(c.to)}利用分 ›</div></span><span>${yen(c.amount)}</span></div>`).join('')
       + (o.pending ? `<div class="of-row"><span>確定前（固定費など）<div class="sub">まだ確定していない予定</div></span><span>${yen(o.pending)}</span></div>` : '')
       + `<div class="of-row strong"><span>合計</span><span>${yen(o.total + (o.pending || 0))}</span></div>`
-      + '<div class="of-note">au Payなどチャージ式で払った分は、チャージしたときに出金に入るので含みません。</div>';
+      + '<div class="of-note">au Payなどチャージ式で払った分は、チャージしたときに出金に入るので含みません。</div>'
+      + (o.hold ? `<div class="of-note">オーソリ ${yen(o.hold)} は出金に含めず、口座の残高からだけ引いています。</div>` : '');
   }
   let outflowOpen = cacheGet('outflowOpen') === true;
   const jsq = v => JSON.stringify(String(v)).replace(/"/g, '&quot;');
@@ -1708,12 +1733,99 @@
     const inc = kind === 'income', tr = kind === 'transfer';
     document.getElementById('methodBox').style.display = inc ? 'none' : '';
     document.getElementById('fMethodLabel').textContent = tr ? '振替元（お金が出ていく方）' : '支払方法';
-    if (editing) document.getElementById('splitBtns').style.display = kind === 'expense' ? '' : 'none';
-    document.getElementById('exclBox').style.display = tr ? 'none' : '';
+    document.getElementById('authBox').style.display = inc || tr ? 'none' : '';
+    document.getElementById('refundBox').style.display = inc && document.getElementById('fRefund').options.length > 1 ? '' : 'none';
+    authUi();
     document.getElementById('storeBox').style.display = tr ? 'none' : '';
     document.getElementById('fExclLabel').textContent = inc ? '入金として集計しない' : '支出として集計しない';
     document.getElementById('fStoreLabel').textContent = inc ? '入金元（会社名など）' : '店名';
     document.getElementById('fCatLabel').textContent = tr ? '振替先（お金が入る方）' : 'カテゴリ';
+  }
+  // オーソリのスイッチに合わせて、説明と関係のない項目の表示を変える
+  const methodTypeOf = id => ((data.payMethods || []).find(m => m.id === id) || {}).type || 'instant';
+  function authUi() {
+    const on = addKind === 'expense' && document.getElementById('fAuth').checked;
+    const t = methodTypeOf(document.getElementById('fMethod').value);
+    document.getElementById('authHint').textContent = !on ? '予約などで金額の枠だけを押さえた利用は、オンにすると支出に入りません。'
+      : t === 'card' ? '支出にも、カードの引き落とし予定にも入れません。'
+      : t === 'instant' ? '支出には入れません。口座からは出ているので、返金を記録するまで残高からは引いたままです。'
+      : '支出には入れません。';
+    document.getElementById('exclBox').style.display = addKind === 'transfer' || on ? 'none' : '';
+    if (editing) document.getElementById('splitBtns').style.display = addKind === 'expense' && !on ? '' : 'none';
+    // 返金の記録は、保存済みの口座のオーソリで、まだ返金を記録していないものだけ
+    document.getElementById('btnRefund').style.display = editing && editing.auth && on && isOpenAuth(editing.id) ? '' : 'none';
+  }
+  const isOpenAuth = id => (data.openAuths || []).some(a => a.id === id);
+  // 返金と組にするオーソリの選択肢（cur：今組になっているもの）
+  const authLabel = a => `${md(a.date)} ${a.store || '(店名なし)'} ${yen(a.amount)}`;
+  function fillRefund(cur) {
+    const list = (data.openAuths || []).filter(a => !cur || a.id !== cur.id);
+    if (cur) list.unshift(cur);
+    document.getElementById('fRefund').innerHTML = '<option value="">なし（ふつうの入金）</option>'
+      + list.map(a => `<option value="${esc(a.id)}"${cur && a.id === cur.id ? ' selected' : ''}>${esc(authLabel(a))}</option>`).join('');
+  }
+  // オーソリの返金を、入金として追加する画面を開く（内容を確認して ✓ で保存）
+  function openRefund(a, date, notice) {
+    if (dlg.open) dlg.close();
+    openAdd(date);
+    fillRefund(a);
+    setKind('income');
+    document.getElementById('dlgTitle').textContent = 'オーソリの返金を記録';
+    document.getElementById('fStore').value = a.store;
+    document.getElementById('fAmount').value = fmtNum(a.amount);
+    const cat = document.getElementById('fCat');
+    if ([...cat.options].some(o => o.value === '返金')) cat.value = '返金';
+    addNotice = notice || '';
+    markClean(dlg);
+  }
+
+  // ===== 確認してほしいこと =====
+  let noticeAll = false, addNotice = '';
+  const NOTICE_TEXT = {
+    reauth: n => [`オーソリの取り直しかも：${n.store}`, `${md(n.prevDate)}と${md(n.date)}に同じ ${yen(n.amount)}`],
+    refund: n => [`オーソリの返金かも：${n.store}`, `${md(n.date)}の入金 ${yen(n.amount)}`],
+    noamt: n => ['金額が書かれていない利用通知', `${md(n.date)}のメール`],
+    diff: n => ['差額の調整などの通知', `${md(n.date)}のメール`],
+  };
+  function renderNotices() {
+    const el = document.getElementById('noticeCard'), list = (data.notices || []).filter(n => NOTICE_TEXT[n.type]);
+    el.style.display = list.length ? '' : 'none';
+    if (!list.length) { el.innerHTML = ''; return; }
+    const show = noticeAll ? list : list.slice(0, 3);
+    el.innerHTML = `<div class="label" style="margin-bottom:6px">確認してほしいこと（${list.length}件）</div>`
+      + show.map((n, k) => { const [t, sub] = NOTICE_TEXT[n.type](n);
+        return `<button class="nt-row" onclick="tapNotice(${k})"><span class="t">${esc(t)}<div class="sub">${esc(sub)}</div></span><span class="chev">›</span></button>`; }).join('')
+      + (list.length > 3 ? `<button class="nt-row more" onclick="noticeAll=!noticeAll;renderNotices()">${noticeAll ? '閉じる' : `ほかの${list.length - 3}件を表示`}</button>` : '');
+  }
+  function tapNotice(k) {
+    if (stale) return;
+    const n = (data.notices || []).filter(x => NOTICE_TEXT[x.type])[k];
+    const gone = () => { data.notices = data.notices.filter(x => x !== n); };
+    const dismiss = label => ({ label, fn: () => { gone(); act('dismissNotice', [n.type, n.prev || n.id], null, () => {}); } });
+    const auths = (data.openAuths || []).filter(a => a.date <= n.date);
+    if (n.type === 'reauth') {
+      actionSheet(`${n.store} ${yen(n.amount)}`, [
+        { label: `${md(n.prevDate)}の分をオーソリにする`, fn: () => { gone(); act('markAuth', [n.prev], null, list => setAuthLocal(list, n.prev)); } },
+        dismiss('別々の買い物'),
+      ], `${md(n.prevDate)}と${md(n.date)}に同じ金額の利用があります。前の分がオーソリなら、支出から外します。`);
+    } else if (n.type === 'refund') {
+      actionSheet(`${n.store} ${yen(n.amount)}`, auths.filter(a => a.amount === n.amount).slice(0, 4)
+        .map(a => ({ label: `${authLabel(a)} の返金`, fn: () => { gone(); act('linkRefund', [n.id, a.id]); } }))
+        .concat([dismiss('ふつうの入金')]), `${md(n.date)}の入金を、どのオーソリの返金として記録しますか？`);
+    } else if (n.type === 'noamt') {
+      actionSheet('金額が書かれていない利用通知', [
+        { label: '明細を追加', fn: () => { openAdd(n.date); setKind('expense'); document.getElementById('fMethod').value = defaultMethodId('fixed'); authUi(); addNotice = n.id; markClean(dlg); } },
+        dismiss('確認済みにする'),
+      ], `${md(n.date)}の通知には金額と店名がありません。ゆうちょデビット会員WEBの利用明細で確認してください。`);
+    } else {
+      actionSheet('差額の調整などの通知', auths.slice(0, 4)
+        .map(a => ({ label: `${authLabel(a)} の返金`, fn: () => openRefund(a, n.date, n.id) }))
+        .concat([dismiss('確認済みにする')]), `${md(n.date)}に、確定した金額との差額の入金・引き落とし（または手数料の引き落とし）がありました。ゆうちょデビット会員WEBの利用明細で確認してください。`);
+    }
+  }
+  function setAuthLocal(list, id) {
+    const k = list.findIndex(x => x.id === id);
+    if (k >= 0) list[k] = Object.assign({}, list[k], { auth: true, excluded: true });
   }
   // 振替先の初期値：明細を振替に変えるときは店名から推測（「au PAY残高チャージ」→ au Pay）。新しく追加するときは現金
   function defaultTarget() {
@@ -1734,6 +1846,7 @@
     let msel = editing ? editing.method : kind === 'transfer' ? defaultMethodId('fixed') : (filterMethod || defaultMethodId('manual'));
     if (!ms.some(m => m.id === msel)) msel = (ms[0] || {}).id;
     document.getElementById('fMethod').innerHTML = ms.map(m => `<option value="${esc(m.id)}"${m.id === msel ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+    document.getElementById('fMethod').onchange = authUi;
     kindUi(kind);
   }
 
@@ -1846,7 +1959,9 @@
   }
 
   function openAdd(date) {
-    editing = null;
+    editing = null; addNotice = '';
+    document.getElementById('fAuth').checked = false;
+    fillRefund(null);
     document.getElementById('dlgTitle').textContent = '支出を追加';
     document.getElementById('addFields').style.display = '';
     document.getElementById('editFields').style.display = 'none';
@@ -1885,9 +2000,10 @@
     document.getElementById('dlgTitle').textContent = (editing.store || '支出') + '　' + yen(editing.amount);
     document.getElementById('addFields').style.display = 'none';
     document.getElementById('editFields').style.display = '';
-    const isInc = editing.kind === 'income', isTr = editing.kind === 'transfer';
-    document.getElementById('splitBtns').style.display = isInc || isTr ? 'none' : '';
+    const isInc = editing.kind === 'income';
     document.getElementById('btnUnsplit').style.display = editing.split ? '' : 'none';
+    document.getElementById('fAuth').checked = !!editing.auth;
+    fillRefund(editing.refundOf);
     setKind(editing.kind);
     document.getElementById('fName').value = editing.store;
     document.getElementById('editDate').style.display = ''; // 日付はどの明細でも変更できる
@@ -1901,7 +2017,7 @@
       + (editing.aliasStore !== editing.rawStore ? '　／　置き換え後：' + editing.aliasStore : '');
     document.getElementById('btnDel').style.display = '';
     document.getElementById('fMemo').value = editing.memo;
-    document.getElementById('fExcl').checked = editing.excluded;
+    document.getElementById('fExcl').checked = editing.noCount != null ? editing.noCount : editing.excluded;
     dlg.showModal(); noAutoFocus(dlg); markClean(dlg);
   }
 
@@ -1910,6 +2026,7 @@
     const cat = document.getElementById('fCat').value;
     const memo = document.getElementById('fMemo').value;
     const excluded = document.getElementById('fExcl').checked;
+    const auth = addKind === 'income' ? document.getElementById('fRefund').value : addKind === 'expense' && document.getElementById('fAuth').checked;
     const amtEditable = editing && (editing.source === 'manual' || editing.kind === 'income');
     if (amtEditable && !(parseMoney(document.getElementById('fEditAmount').value) > 0)) {
       fieldErr('fEditAmount', '金額を入力してください'); return;
@@ -1919,14 +2036,17 @@
         document.getElementById('fEditDate').value,
         amtEditable ? parseMoney(document.getElementById('fEditAmount').value) : 0,
         addKind === 'income' ? editing.method : document.getElementById('fMethod').value,
-        addKind];
+        addKind, auth];
+      const refundOf = addKind === 'income' && auth
+        ? (data.openAuths || []).find(a => a.id === auth) || (editing.refundOf && editing.refundOf.id === auth ? editing.refundOf : null) : null;
       const id = editing.id, store = args[4] || editing.aliasStore, editable = amtEditable;
       dlg.close();
       act('updateEntry', args, null, (list, main) => {
         const k = list.findIndex(x => x.id === id);
         if (k < 0) return;
         const it = Object.assign({}, list[k], { kind: addKind, category: cat, memo, store,
-          excluded: addKind === 'transfer' ? false : excluded });
+          excluded: addKind === 'transfer' ? false : excluded || !!auth, noCount: addKind === 'transfer' ? false : excluded,
+          auth: auth === true, refundOf });
         if (args[7] && (data.payMethods || []).some(m => m.id === args[7])) it.method = args[7];
         if (/^\d{4}-\d{2}-\d{2}$/.test(args[5])) it.date = args[5];
         if (editable && args[6] > 0) it.amount = args[6];
@@ -1944,8 +2064,10 @@
             method: document.getElementById('fMethod').value,
             store: toM.type === 'cash' ? (fromM.type === 'instant' ? 'ATMで引き出し' : (fromM.name || '') + 'から現金へ') : (toM.name || '') + 'へチャージ' }
         : { date: document.getElementById('fDate').value, amount,
-            store: document.getElementById('fStore').value, category: cat, memo, excluded,
+            store: document.getElementById('fStore').value, category: cat, memo, excluded, auth, notice: addNotice,
             method: document.getElementById('fMethod').value, kind: addKind };
+      if (entry.notice) data.notices = (data.notices || []).filter(n => n.id !== entry.notice);
+      addNotice = '';
       const addLocal = (list, main) => {
         if (!main || !inPeriod(entry.date)) return;
         const id = 'tmp:' + (++tmpSeq);
@@ -1955,7 +2077,8 @@
           rawStore: store, aliasStore: store, store, memo: entry.memo || '', source: 'manual', split: false, pending: false,
           kind: tr ? 'transfer' : entry.kind === 'income' ? 'income' : 'expense',
           category: tr ? String(entry.to || 'cash') : (entry.category || '未分類'),
-          excluded: tr ? false : !!entry.excluded,
+          excluded: tr ? false : !!(entry.excluded || entry.auth), noCount: tr ? false : !!entry.excluded,
+          auth: entry.auth === true, refundOf: entry.kind === 'income' && entry.auth ? (data.openAuths || []).find(a => a.id === entry.auth) || null : null,
           method: tr ? (fromM.id && fromM.id !== toM.id ? fromM.id : defaultMethodId('fixed'))
             : entry.kind === 'income' ? defaultMethodId('fixed') : (entry.method || defaultMethodId('manual')) });
       };
@@ -2066,10 +2189,11 @@
   function del() {
     if (!editing) return;
     const id = editing.id;
+    const refunded = editing.auth && methodTypeOf(editing.method) === 'instant' && !isOpenAuth(id);
     actionSheet('', [{ label: '明細を削除', red: true, fn: () => {
       dlg.close();
       act('deleteEntry', [id], null, list => { const k = list.findIndex(x => x.id === id); if (k >= 0) list.splice(k, 1); });
-    } }]);
+    } }], refunded ? '組になっている返金の明細は、ふつうの入金に戻ります。' : '');
   }
 
   function sync() {
@@ -2092,7 +2216,7 @@
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     // 画面は保存した版をすぐ出しているので、出したあとで新しい版がないか確認する
-    const BUILD = 'e004caa9a612';
+    const BUILD = '81d0a0b30089';
     let checkedAt = 0, waiting = false;
     const checkUpdate = async () => {
       if (!navigator.serviceWorker.controller || waiting) return;
